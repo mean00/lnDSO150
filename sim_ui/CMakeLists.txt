@@ -47,7 +47,7 @@ target_sources(${PROJECT_NAME} PRIVATE
       ${DSO_SRC}/dso_display.cpp
       ${DSO_TOP}/assets/gfx.cpp
       ${DSO_ASSETS}/fonts.cpp
-      ${DSO_SRC}/dso_settingMenu.cpp
+      ${DSO_SRC}/ui/dso_settingMenu.cpp
       ${DSO_SRC}/ui/dso_menuEngine.cpp
 )
 add_library(esprit_dev INTERFACE)

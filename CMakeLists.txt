@@ -55,20 +55,22 @@ endif()
 
 find_program(GRAPHVIZ_DOT_EXECUTABLE dot)
 
-if(GRAPHVIZ_DOT_EXECUTABLE)
+if(FALSE)
+  if(GRAPHVIZ_DOT_EXECUTABLE)
 
-  message(STATUS "Generating dependency graph.")
-  set(DOT_FILE "${CMAKE_BINARY_DIR}/deps.dot")
-  set(PNG_FILE "dso_deps.png")
-  add_custom_target(graph ALL
+    message(STATUS "Generating dependency graph.")
+    set(DOT_FILE "${CMAKE_BINARY_DIR}/deps.dot")
+    set(PNG_FILE "dso_deps.png")
+    add_custom_target(graph ALL
     COMMAND ${CMAKE_COMMAND} "--graphviz=${DOT_FILE}" ..
     COMMAND ${GRAPHVIZ_DOT_EXECUTABLE} -Tpng deps.dot -o ${PNG_FILE}
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     COMMENT "Generating ${PNG_FILE}"
     VERBATIM
 )
-else()
-  message(STATUS "Graphviz 'dot' executable not found. Dependency graph target disabled.")
+  else()
+    message(STATUS "Graphviz 'dot' executable not found. Dependency graph target disabled.")
+  endif()
 endif()
 
 
