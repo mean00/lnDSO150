@@ -4,7 +4,6 @@
  ****************************************************/
 
 #include "dso_test_signal.h"
-#include "esprit.h"
 #include "lnTimer.h"
 
 /**

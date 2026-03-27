@@ -1,3 +1,5 @@
+#include "nvmCore.h"
+//
 #include "dso_calibrate.h"
 #include "dso_capture.h"
 #include "dso_control.h"
@@ -5,25 +7,16 @@
 #include "dso_events.h"
 #include "dso_gfx.h"
 #include "dso_menuEngine.h"
-#include "esprit.h"
-#include "gd32/nvm_gd32.h"
-#include "ili_ln8bits.h"
-#include "lnStopWatch.h"
+#include "dso_show_capture.h"
+#include "dso_uiFunctions.h"
 //--
 lnFastEventGroup *evtGroup;
 extern DSOControl *control;
-DSO_ArmingMode armingMode = DSO_CAPTURE_MULTI;
 
-extern void processUiEvent();
-extern void initUiEvent();
-extern void showCapture();
 //--
 float *captureBuffer;
 uint8_t *displayData;
 
-extern void dsoInitUsb();
-extern void showTriggerState();
-extern void processUsbEvent();
 /**
  *
  * @param evt
@@ -99,7 +92,7 @@ void mainLoop()
     DSOCapture::setTriggerVoltage(1.0);
 
     redrawEverything();
-    initUiEvent();
+    ui::initUiEvent();
     DSOCapture::setCb(CaptureCb);
     DSOCapture::startCapture(240);
 
@@ -116,7 +109,7 @@ void mainLoop()
         int evt = evtGroup->waitEvents(0xff, 100);
         if (!evt)
         {
-            showTriggerState();
+            show::showTriggerState();
             loop &= 0xff;
             if (!loop)
                 Logger("*\n");
@@ -125,7 +118,7 @@ void mainLoop()
 
         if (evt & DSO_EVT_UI)
         {
-            processUiEvent();
+            ui::processUiEvent();
         }
 #ifdef DSO_ENABLE_USB
         if (evt & DSO_EVT_USB)
@@ -135,14 +128,14 @@ void mainLoop()
 #endif
         if (evt & DSO_EVT_CAPTURE)
         {
-            showCapture();
+            show::showCapture();
         }
         if (evt & DSO_EVT_COUPLING)
         {
             DSODisplay::drawCoupling(control->geCouplingStateAsText(), false);
             DSOCapture::setCouplingMode(control->getCouplingState() == DSOControl::DSO_COUPLING_AC);
         }
-        showTriggerState();
+        show::showTriggerState();
     }
 }
 // EOF

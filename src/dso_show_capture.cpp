@@ -1,16 +1,19 @@
 #include "dso_capture.h"
 #include "dso_captureState.h"
-#include "dso_control.h"
 #include "dso_display.h"
-#include "esprit.h"
 #include "lnDso_fp.h"
-extern float *captureBuffer;
-extern uint8_t *displayData;
-uint32_t lastRefresh = 0;
-static float voltageOffset = 0.0;
-extern uint32_t lnGetCycle32();
-void captured();
+#include "nvmCore.h"
 void showTriggerState();
+//
+extern float *captureBuffer;
+extern uint32_t lnGetCycle32();
+extern uint8_t *displayData;
+//
+static uint32_t lastRefresh = 0;
+static float voltageOffset = 0.0;
+static void captured();
+static int lastCapture = 0;
+static bool lastTriggered = false;
 
 /**
  *
@@ -27,6 +30,8 @@ void setVoltageOffset(float v)
 }
 /**
  */
+namespace show
+{
 void showCapture()
 {
     float vMin = 500, vMax = -500;
@@ -97,18 +102,8 @@ void showCapture()
 
     captured();
 }
-
-int lastCapture = 0;
 /**
  */
-
-void captured()
-{
-    lastCapture = lnGetMs() & 0xffff;
-}
-/**
- */
-bool lastTriggered = false;
 void showTriggerState()
 {
     int now = lnGetMs() & 0xffff;
@@ -136,4 +131,12 @@ void showTriggerState()
     lastTriggered = triggered;
 }
 
+} // namespace show
+/**
+ */
+
+void captured()
+{
+    lastCapture = lnGetMs() & 0xffff;
+}
 // EOF

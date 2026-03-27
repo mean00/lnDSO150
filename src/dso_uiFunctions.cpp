@@ -205,6 +205,8 @@ static const UI_eventCallbacks *currentMenu = NULL;
 /**
  *
  */
+namespace ui
+{
 void initUiEvent()
 {
     for (int i = 0; i < NB_TOP_MENU; i++)
@@ -304,3 +306,4 @@ void processUiEvent()
         currentMenu->redraw(true);
     }
 }
+} // namespace ui

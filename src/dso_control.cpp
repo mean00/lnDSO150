@@ -15,10 +15,9 @@
 #include "dso_config.h"
 #include "dso_control_internal.h"
 #include "esprit.h"
-#include "gd32/nvm_gd32.h"
 #include "lnADC.h"
+#include "nvmCore.h"
 #include "pinConfiguration.h"
-
 extern lnNvm *nvm;
 
 #define TICK 10                            // 10 ms

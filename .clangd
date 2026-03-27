@@ -1,0 +1,8 @@
+CompileFlags:
+  Add: [
+    "--target=arm-none-eabi",
+    "--sysroot=/arm/llvm_21.1/lib/", 
+    "-I/arm/llvm_21.1/lib/clang-runtimes/arm-none-eabi/include",
+    #"-I/path/to/arm/include/c++/12.2.0"
+  ]
+
