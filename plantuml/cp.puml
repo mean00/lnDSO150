@@ -1,0 +1,26 @@
+@startuml
+title Event-driven Thread Behavior
+
+actor "External Source" as SRC
+participant "Worker Thread" as TH
+
+== Event A ==
+SRC -> TH : evA
+activate TH
+TH -> TH : perform actionA
+deactivate TH
+
+== Event B ==
+SRC -> TH : evB
+activate TH
+TH -> TH : perform actionB
+deactivate TH
+
+== Event C ==
+SRC -> TH : evC
+activate TH
+TH -> TH : perform actionC
+deactivate TH
+
+@enduml
+

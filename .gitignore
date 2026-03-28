@@ -22,3 +22,5 @@ updat*.*
 *output*.png
 *.log
 sb
+target
+.sccache

@@ -1,0 +1,11 @@
+@startuml
+title Finite State Machine: stop → running → done
+
+[*] --> stop
+
+stop --> running : startCapture
+done --> running : startCapture
+running --> done : stopCapture
+
+@enduml
+

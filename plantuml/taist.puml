@@ -1,0 +1,35 @@
+@startuml
+
+actor "User Input" as INPUT
+actor "Callback" as CB
+participant "MainLoop" as MAINLOOP
+
+== Event ui_Event ==
+INPUT -> MAINLOOP : ui_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform uiProcessEvent()
+deactivate MAINLOOP
+
+
+== Event usb_Event ==
+INPUT -> MAINLOOP : usb_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform processUsbEvent()
+deactivate MAINLOOP
+
+
+== Event capture_Event ==
+INPUT -> MAINLOOP : capture_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform showCapture()
+deactivate MAINLOOP
+
+
+== Event coupling_Event ==
+INPUT -> MAINLOOP : coupling_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform drawCoupling() setCouplingMode()
+deactivate MAINLOOP
+
+
+@enduml

@@ -50,23 +50,6 @@
 #define LED_WIDTH ((320 - DSO_INFO_START_COLUMN - LED_X_OFFSET * 2))
 #define LED_HEIGHT 12
 
-static void prettyPrint(float x, int mx);
-
-#define TITLE_SQUARE(x, color)                                                                                         \
-    tft->square(color, DSO_INFO_START_COLUMN, DSO_HEIGHT_OFFSET + (HeaderLine[x] - 1) * DSO_CHAR_HEIGHT,               \
-                320 - DSO_INFO_START_COLUMN, DSO_CHAR_HEIGHT);
-
-static ili9341 *tft;
-extern DSO_portArbitrer *arbitrer;
-static DSO_ArmingMode oldMode = DSO_CAPTURE_MODE_INVALIDE;
-static DSODisplay::MODE_TYPE mode = DSODisplay::VOLTAGE_MODE;
-
-uint8_t prevPos[256];
-uint8_t prevSize[256];
-static char textBuffer[24];
-
-extern const uint8_t *getSplash();
-
 #define MIN_ROW 0
 #define MAX_ROW 1
 #define FREQ_ROW 2
@@ -75,6 +58,19 @@ extern const uint8_t *getSplash();
 #define ARMING_ROW 5
 
 #define RIGHT_HAND_OFFSET 1
+
+static void prettyPrint(float x, int mx);
+
+#define TITLE_SQUARE(x, color)                                                                                         \
+    tft->square(color, DSO_INFO_START_COLUMN, DSO_HEIGHT_OFFSET + (HeaderLine[x] - 1) * DSO_CHAR_HEIGHT,               \
+                320 - DSO_INFO_START_COLUMN, DSO_CHAR_HEIGHT);
+
+static ili9341 *tft;
+static DSO_ArmingMode oldMode = DSO_CAPTURE_MODE_INVALIDE;
+static DSODisplay::MODE_TYPE mode = DSODisplay::VOLTAGE_MODE;
+static char textBuffer[24];
+static uint8_t prevPos[256];
+static uint8_t prevSize[256];
 
 static const int DisplayLine[10] = {
     RIGHT_HAND_OFFSET + 2, // MIN_ROW
@@ -91,6 +87,9 @@ static const int HeaderLine[10] = {
     RIGHT_HAND_OFFSET + 8,  // VOLTAGE_OFFSET_ROW
     RIGHT_HAND_OFFSET + 10, // ARMING_ROW
 };
+//
+extern DSO_portArbitrer *arbitrer;
+extern void format_float_02_2f(float value, int post_digit);
 
 class AutoGfx
 {
@@ -104,6 +103,72 @@ class AutoGfx
         arbitrer->endLCD();
     }
 };
+//
+//
+extern const uint8_t *getSplash();
+/*
+ *
+ */
+static void prettyPrint(float x, int maxW)
+{
+    float a = fabs(x);
+    if (a < 0.8f)
+    {
+        if (a == 0.0f)
+            sprintf(textBuffer, "0");
+        else if (a < 0.001f)
+            sprintf(textBuffer, "%03du", (int)(1000000.f * x));
+        else
+            sprintf(textBuffer, "%03dm", (int)(1000.f * x));
+    }
+    else
+    {
+        format_float_02_2f(x, 2);
+    }
+
+    if (maxW)
+        tft->printUpTo(textBuffer, maxW);
+    else
+        tft->print(textBuffer);
+}
+/*
+ *
+ */
+static __attribute__((noinline)) void drawInfoHeader(int line, const char *info, int color)
+{
+    TITLE_SQUARE(line, color);
+    tft->print(DSO_INFO_START_COLUMN + 2, DSO_HEIGHT_OFFSET + HeaderLine[line] * DSO_CHAR_HEIGHT - LINE_OFFSET, info);
+}
+/*
+ *
+ */
+static void lowBarPrint(int column, const char *st)
+{
+    AutoGfx autogfx;
+    tft->setCursor((column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 2);
+    tft->square(0, (column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 20, DSO_LOW_BAR_BUTTON, 20);
+    tft->print(st);
+}
+/*
+ *
+ */
+static void genericDraw(int column, const char *v, bool highlight)
+{
+    int fg = highlight ? ILI_BLACK : LIGHT_ILI_GREEN;
+    int button = highlight ? ILI_BLUE : ILI_BLACK;
+    int bg = ILI_BLACK;
+
+    tft->setTextColor(fg, highlight ? LIGHT_ILI_GREEN : ILI_BLACK);
+    lowBarPrint(column, v);
+    {
+        AutoGfx autogfx;
+        tft->centeredButton((column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 20, DSO_LOW_BAR_BUTTON, 20, v, fg, button, bg);
+        tft->setTextColor(LIGHT_ILI_GREEN, ILI_BLACK);
+    }
+}
+/*
+ *
+ */
 const char *getTextBuffer()
 {
     return textBuffer;
@@ -195,12 +260,16 @@ void format_float_02_2f(float value, int post_digit)
     // Always null-terminate (limit was reserved for this).
     *buf = '\0';
 }
-
+/*
+ *
+ */
 static void VALUE_Y_POSITION(int x)
 {
     tft->setCursor(DSO_INFO_START_COLUMN + 2, DSO_HEIGHT_OFFSET + DisplayLine[x] * DSO_CHAR_HEIGHT - 5);
 }
-
+/*
+ *
+ */
 static const uint16_t *getBackGround(int line, bool &repeat)
 {
     repeat = false;
@@ -216,7 +285,9 @@ static const uint16_t *getBackGround(int line, bool &repeat)
     }
     return (uint16_t *)defaultPattern;
 }
-
+/*
+ *
+ */
 static const uint16_t *getHzBackGround(int line, bool &repeat)
 {
     repeat = false;
@@ -232,13 +303,17 @@ static const uint16_t *getHzBackGround(int line, bool &repeat)
     }
     return (uint16_t *)horizontal;
 }
-
+/*
+ *
+ */
 static void printMeasurement(int line, float f)
 {
     VALUE_Y_POSITION(line);
     prettyPrint(f, 320 - 4 - DSO_INFO_START_COLUMN);
 }
-
+/*
+ *
+ */
 static const char *fq2Text(int fq)
 {
     static char buff[16];
@@ -279,7 +354,9 @@ void DSODisplay::init(ili9341 *d)
         prevSize[i] = 1;
     }
 }
-
+/*
+ *
+ */
 void DSODisplay::drawWaveForm(int count, const uint8_t *data)
 {
     AutoGfx autogfx;
@@ -325,7 +402,9 @@ void DSODisplay::drawWaveForm(int count, const uint8_t *data)
         last = next;
     }
 }
-
+/*
+ *
+ */
 void DSODisplay::drawMinMax(float mn, float mx)
 {
     AutoGfx autogfx;
@@ -333,7 +412,9 @@ void DSODisplay::drawMinMax(float mn, float mx)
     printMeasurement(MIN_ROW, mn);
     printMeasurement(MAX_ROW, mx);
 }
-
+/*
+ *
+ */
 void DSODisplay::drawFq(int f)
 {
     AutoGfx autogfx;
@@ -348,14 +429,18 @@ void DSODisplay::drawFq(int f)
     tft->setTextColor(ILI_WHITE, ILI_BLACK);
     tft->printUpTo(fq2Text(f), 320 - DSO_INFO_START_COLUMN);
 }
-
+/*
+ *
+ */
 void DSODisplay::cleanup()
 {
     AutoGfx autogfx;
     tft->setTextColor(LIGHT_ILI_GREEN, 0);
     tft->fillScreen(0);
 }
-
+/*
+ *
+ */
 void DSODisplay::drawGrid(void)
 {
     AutoGfx autogfx;
@@ -375,7 +460,9 @@ void DSODisplay::drawGrid(void)
     tft->VLine(C_X * SCALE_STEP, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, hiLight);
     tft->VLine((C_X * SCALE_STEP) / 2, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, hiLight);
 }
-
+/*
+ *
+ */
 void DSODisplay::drawVerticalTrigger(bool draw, int column)
 {
     if (draw)
@@ -393,7 +480,9 @@ void DSODisplay::drawVerticalTrigger(bool draw, int column)
             tft->pushColors(DSO_WAVEFORM_HEIGHT, (uint16_t *)bg);
     }
 }
-
+/*
+ *
+ */
 void DSODisplay::drawVoltageTrigger(bool draw, int line)
 {
     AutoGfx autogfx;
@@ -417,50 +506,27 @@ void DSODisplay::drawVoltageTrigger(bool draw, int line)
             tft->pushColors(DSO_WAVEFORM_WIDTH, (uint16_t *)bg);
     }
 }
-
-void prettyPrint(float x, int maxW)
-{
-    float a = fabs(x);
-    if (a < 0.8f)
-    {
-        if (a == 0.0f)
-            sprintf(textBuffer, "0");
-        else if (a < 0.001f)
-            sprintf(textBuffer, "%03du", (int)(1000000.f * x));
-        else
-            sprintf(textBuffer, "%03dm", (int)(1000.f * x));
-    }
-    else
-    {
-        format_float_02_2f(x, 2);
-    }
-
-    if (maxW)
-        tft->printUpTo(textBuffer, maxW);
-    else
-        tft->print(textBuffer);
-}
-
-static __attribute__((noinline)) void drawInfoHeader(int line, const char *info, int color)
-{
-    TITLE_SQUARE(line, color);
-    tft->print(DSO_INFO_START_COLUMN + 2, DSO_HEIGHT_OFFSET + HeaderLine[line] * DSO_CHAR_HEIGHT - LINE_OFFSET, info);
-}
-
+/*
+ *
+ */
 void DSODisplay::printTriggerValue(float volt, bool hilight)
 {
     AutoGfx autogfx;
     tft->setTextColor(hilight ? ILI_BLACK : ILI_WHITE, hilight ? ILI_WHITE : ILI_BLACK);
     printMeasurement(TRIGGER_ROW, volt);
 }
-
+/*
+ *
+ */
 void DSODisplay::printOffsetValue(float volt, bool hilight)
 {
     AutoGfx autogfx;
     tft->setTextColor(hilight ? ILI_BLACK : ILI_WHITE, hilight ? ILI_WHITE : ILI_BLACK);
     printMeasurement(VOLTAGE_OFFSET_ROW, volt);
 }
-
+/*
+ *
+ */
 struct HeaderDesc
 {
     int16_t row;
@@ -469,7 +535,9 @@ struct HeaderDesc
 static const HeaderDesc Headers[] = {
     {MIN_ROW, "MnMx"}, {FREQ_ROW, "Freq"}, {TRIGGER_ROW, "Trigg"}, {VOLTAGE_OFFSET_ROW, "Offset"}, {-1, ""},
 };
-
+/*
+ *
+ */
 void DSODisplay::drawStatsBackGround()
 {
     AutoGfx autogfx;
@@ -481,56 +549,53 @@ void DSODisplay::drawStatsBackGround()
     tft->setTextColor(BG_COLOR, ILI_BLACK);
     oldMode = DSO_CAPTURE_MODE_INVALIDE;
 }
-
-void lowBarPrint(int column, const char *st)
-{
-    AutoGfx autogfx;
-    tft->setCursor((column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 2);
-    tft->square(0, (column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 20, DSO_LOW_BAR_BUTTON, 20);
-    tft->print(st);
-}
-
-static void genericDraw(int column, const char *v, bool highlight)
-{
-    int fg = highlight ? ILI_BLACK : LIGHT_ILI_GREEN;
-    int button = highlight ? ILI_BLUE : ILI_BLACK;
-    int bg = ILI_BLACK;
-
-    tft->setTextColor(fg, highlight ? LIGHT_ILI_GREEN : ILI_BLACK);
-    lowBarPrint(column, v);
-    {
-        AutoGfx autogfx;
-        tft->centeredButton((column - 1) * DSO_LOW_BAR_BUTTON + 1, 240 - 20, DSO_LOW_BAR_BUTTON, 20, v, fg, button, bg);
-        tft->setTextColor(LIGHT_ILI_GREEN, ILI_BLACK);
-    }
-}
-
+/*
+ *
+ */
 void DSODisplay::drawVolt(const char *v, bool highlight)
 {
     genericDraw(VOLTAGE_MODE, v, highlight);
 }
+/*
+ *
+ */
 void DSODisplay::drawTrigger(const char *v, bool highlight)
 {
     genericDraw(TRIGGER_MODE, v, highlight);
 }
+/*
+ *
+ */
 void DSODisplay::drawTime(const char *v, bool highlight)
 {
     genericDraw(TIME_MODE, v, highlight);
 }
+/*
+ *
+ */
 void DSODisplay::drawCoupling(const char *v, bool highlight)
 {
     genericDraw(STAT_MODE, v, highlight);
 }
+/*
+ *
+ */
 void DSODisplay::drawArming(const char *v, bool highlight)
 {
     genericDraw(ARMING_MODE, v, highlight);
 }
 
+/*
+ *
+ */
 DSODisplay::MODE_TYPE DSODisplay::getMode()
 {
     return mode;
 }
 
+/*
+ *
+ */
 void DSODisplay::setMode(MODE_TYPE t)
 {
     if ((mode & 0x80) ^ !(t & 0x80)) // leaving or entering alt
@@ -538,6 +603,9 @@ void DSODisplay::setMode(MODE_TYPE t)
     mode = t;
 }
 
+/*
+ *
+ */
 void DSODisplay::drawAutoSetup(void)
 {
     AutoGfx autogfx;
@@ -545,6 +613,9 @@ void DSODisplay::drawAutoSetup(void)
                        AUTOCAL_BOX_HEIGHT, 4, AUTOCAL_COLOR, 0);
 }
 
+/*
+ *
+ */
 void DSODisplay::drawAutoSetupStep(int i)
 {
     AutoGfx autogfx;
@@ -554,6 +625,9 @@ void DSODisplay::drawAutoSetupStep(int i)
                        4, AUTOCAL_COLOR, AUTOCAL_COLOR);
 }
 
+/*
+ *
+ */
 void DSODisplay::printString(int x, int y, const char *text)
 {
     AutoGfx autogfx;
@@ -564,12 +638,18 @@ void DSODisplay::printString(int x, int y, const char *text)
     tft->setFontSize(ili9341::SmallFont);
 }
 
+/*
+ *
+ */
 void DSODisplay::clearScreen()
 {
     AutoGfx autogfx;
     tft->fillScreen(ILI_BLACK);
 }
 
+/*
+ *
+ */
 void DSODisplay::drawSplash()
 {
     AutoGfx autogfx;
@@ -602,6 +682,9 @@ void DSODisplay::drawSplash()
     xDelay(100);
 }
 
+/*
+ *
+ */
 void DSODisplay::drawTriggered(bool triggered)
 {
     AutoGfx autogfx;

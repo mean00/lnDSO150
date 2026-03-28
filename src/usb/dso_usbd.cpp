@@ -284,24 +284,6 @@ void cdcEventHandler(void *cookie, int interface, lnUsbCDC::lnUsbCDCEvents event
     }
 }
 
-/**
- */
-void dsoInitUsb()
-{
-    usb = new lnUsbStack;
-    usb->init(5, device_descriptor);
-    usb->setConfiguration(desc_hs_configuration, desc_fs_configuration, &desc_device, &desc_device_qualifier);
-    usb->setEventHandler(NULL, dsoUsbEvent);
-
-    cdc = new lnUsbCDC(0);
-    cdc->setEventHandler(cdcEventHandler, NULL);
-    lnUsbDFURT::addDFURTCb(goDfu);
-
-    DSO_API::init();
-
-    usb->start();
-}
-
 static void send_reply(const UnionMessage &msg)
 {
     uint8_t buffer[PB_BUFFER_SIZE];
@@ -407,4 +389,24 @@ void message_received(int size, const uint8_t *data)
         break;
     }
 }
+namespace usbd
+{
+/**
+ */
+void init()
+{
+    usb = new lnUsbStack;
+    usb->init(5, device_descriptor);
+    usb->setConfiguration(desc_hs_configuration, desc_fs_configuration, &desc_device, &desc_device_qualifier);
+    usb->setEventHandler(NULL, dsoUsbEvent);
+
+    cdc = new lnUsbCDC(0);
+    cdc->setEventHandler(cdcEventHandler, NULL);
+    lnUsbDFURT::addDFURTCb(goDfu);
+
+    DSO_API::init();
+
+    usb->start();
+}
+} // namespace usbd
 // EOF

@@ -15,3 +15,9 @@ class DSO_API
     static float getTriggerValue();
     static bool getData(void);
 };
+
+namespace usbd
+{
+void processUsbEvent();
+void init();
+} // namespace usbd

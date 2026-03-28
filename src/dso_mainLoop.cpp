@@ -9,6 +9,9 @@
 #include "dso_menuEngine.h"
 #include "dso_show_capture.h"
 #include "dso_uiFunctions.h"
+#ifdef DSO_ENABLE_USB
+#include "dso_usbd_api.h"
+#endif
 //--
 lnFastEventGroup *evtGroup;
 extern DSOControl *control;
@@ -98,7 +101,7 @@ void mainLoop()
 
     // Start USB
 #ifdef DSO_ENABLE_USB
-    dsoInitUsb();
+    usbd::init();
 #endif
 
     // and go!
@@ -123,7 +126,7 @@ void mainLoop()
 #ifdef DSO_ENABLE_USB
         if (evt & DSO_EVT_USB)
         {
-            processUsbEvent();
+            usbd::processUsbEvent();
         }
 #endif
         if (evt & DSO_EVT_CAPTURE)

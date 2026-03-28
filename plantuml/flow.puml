@@ -1,0 +1,34 @@
+@startuml
+
+actor "Usb" as USB
+actor "Capture" as CAP
+actor "Control" as CONTROL
+participant "MainLoop" as MAINLOOP
+
+== Event Events  ==
+
+CONTROL -> MAINLOOP : ui_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform uiProcessEvent()
+deactivate MAINLOOP
+
+
+USB -> MAINLOOP : usb_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform processUsbEvent()
+deactivate MAINLOOP
+
+
+CAP -> MAINLOOP : capture_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform showCapture()
+deactivate MAINLOOP
+
+
+CONTROL -> MAINLOOP : coupling_Event
+activate MAINLOOP
+MAINLOOP -> MAINLOOP : perform drawCoupling() setCouplingMode()
+deactivate MAINLOOP
+
+
+@enduml

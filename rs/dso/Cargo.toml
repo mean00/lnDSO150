@@ -1,0 +1,28 @@
+[package]
+name = "dso"
+version = "0.1.0"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[features]
+std = []
+
+[dependencies]
+cty = "0.2.2"
+rust_esprit = { workspace = true  }
+ufmt = { workspace = true } #version = "*", default-features = false }
+heapless =  { workspace = true } #{ version = "*", features = ["ufmt-impl"] }
+numtoa = {version = "0.3.0"}
+crc = { version ="3.0.1", features = []}
+hashbrown = "0.16.1"
+arraystring = { version = "0.3.0", default-features = false, features = [] }
+strum = { version = "0.27.2", default-features = false, features = []}
+strum_macros = { version = "0.27.2", default-features = false, features = []}
+#
+[lib]
+name = "dso"
+path = "src/lib.rs"
+crate-type = ["rlib"] # Creates static lib
+#crate-type = ["staticlib"] # Creates static lib
+

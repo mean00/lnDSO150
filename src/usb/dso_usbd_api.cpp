@@ -9,7 +9,7 @@
 #include "dso_capture.h"
 #include "dso_display.h"
 #include "dso_events.h"
-#include "esprit.h"
+#include "dso_uiFunctions.h"
 #include "messaging.pb.h"
 
 #define USB_QUEUE_SIZE 5
@@ -27,7 +27,6 @@ enum usb_queue_commands
 };
 
 extern void redrawEverything();
-extern void initUiEvent();
 extern void rusb_reply(bool);
 extern void rusb_raw_message(int nb, const uint8_t *d);
 extern uint8_t *displayData;
@@ -143,7 +142,8 @@ float DSO_API::getTriggerValue()
 {
     return DSOCapture::getTriggerVoltage();
 }
-
+namespace usbd
+{
 void processUsbEvent()
 {
     usb_queue_commands cmd;
@@ -192,9 +192,10 @@ void processUsbEvent()
                 break;
             }
             redrawEverything();
-            initUiEvent();
+            ui::initUiEvent();
             DSOCapture::startCapture(240);
         }
     }
 }
+} // namespace usbd
 // EOF
