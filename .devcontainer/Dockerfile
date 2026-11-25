@@ -7,8 +7,7 @@ ARG USERNAME=ubuntu
 
 #RUN echo 'Acquire::http::Proxy "http://192.168.0.9:3142";' > /etc/apt/apt.conf.d/01proxy
 
-RUN apt-get update 
-RUN apt-get install -y \
+RUN apt-get update && apt-get install -y \
     apt-utils \
     bison \
     build-essential \
