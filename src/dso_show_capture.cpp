@@ -4,10 +4,40 @@
 #include "lnDso_fp.h"
 #include "nvmCore.h"
 void showTriggerState();
-//
+
 extern float *captureBuffer;
 extern uint32_t lnGetCycle32();
 extern uint8_t *displayData;
+
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    float rs_get_voltage_offset();
+    void rs_set_voltage_offset(float v);
+    void rs_show_capture();
+    void rs_show_trigger_state();
+}
+
+float getVoltageOffset()
+{
+    return rs_get_voltage_offset();
+}
+void setVoltageOffset(float v)
+{
+    rs_set_voltage_offset(v);
+}
+namespace show
+{
+void showCapture()
+{
+    rs_show_capture();
+}
+void showTriggerState()
+{
+    rs_show_trigger_state();
+}
+} // namespace show
+#else
 //
 static uint32_t lastRefresh = 0;
 static float voltageOffset = 0.0;
@@ -139,4 +169,5 @@ void captured()
 {
     lastCapture = lnGetMs() & 0xffff;
 }
+#endif
 // EOF

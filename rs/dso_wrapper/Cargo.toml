@@ -7,7 +7,7 @@ edition.workspace = true
 
 [dependencies]
 dso = { path="../dso"}
-rust_esprit = { workspace = true }
+rust_esprit = { workspace = true, features = ["bluepill", "bluepill48"] }
 
 [lib]
 crate-type = ["staticlib"] # staticlib for corrosion

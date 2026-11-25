@@ -3,21 +3,6 @@
 version = 4
 
 [[package]]
-name = "allocator-api2"
-version = "0.2.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
-
-[[package]]
-name = "arraystring"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d517c467117e1d8ca795bc8cc90857ff7f79790cca0e26f6e9462694ece0185"
-dependencies = [
- "typenum",
-]
-
-[[package]]
 name = "atomic-polyfill"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -39,21 +24,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
-name = "crc"
-version = "3.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
-dependencies = [
- "crc-catalog",
-]
-
-[[package]]
-name = "crc-catalog"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19d374276b40fb8bbdee95aef7c7fa6b5316ec764510eb64b8dd0e2ed0d7e7f5"
-
-[[package]]
 name = "critical-section"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -69,15 +39,9 @@ checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 name = "dso"
 version = "0.1.0"
 dependencies = [
- "arraystring",
- "crc",
  "cty",
- "hashbrown",
  "heapless",
- "numtoa",
  "rust_esprit",
- "strum",
- "strum_macros",
  "ufmt",
 ]
 
@@ -90,35 +54,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "equivalent"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
 name = "hash32"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
 dependencies = [
  "byteorder",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash",
 ]
 
 [[package]]
@@ -136,12 +77,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heck"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -149,12 +84,6 @@ checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
 ]
-
-[[package]]
-name = "numtoa"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a6da8d50bd4f4b2e9788c44714a3fa4e465d33fd6a6ad70991db6eb30807dca"
 
 [[package]]
 name = "proc-macro2"
@@ -175,12 +104,198 @@ dependencies = [
 ]
 
 [[package]]
+name = "rs_adc_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+ "rs_rtos",
+]
+
+[[package]]
+name = "rs_afio_bluepill"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "rs_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+]
+
+[[package]]
+name = "rs_bluepill"
+version = "0.1.0"
+
+[[package]]
+name = "rs_ch32v3x"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_fmc_bluepill",
+ "rs_rcu_bluepill",
+]
+
+[[package]]
+name = "rs_dma_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+ "rs_rtos",
+]
+
+[[package]]
+name = "rs_exti_bluepill"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "rs_afio_bluepill",
+ "rs_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+]
+
+[[package]]
+name = "rs_fmc_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+]
+
+[[package]]
+name = "rs_gd32fx"
+version = "0.1.0"
+dependencies = [
+ "rs_afio_bluepill",
+ "rs_bluepill",
+ "rs_fmc_bluepill",
+ "rs_rcu_bluepill",
+]
+
+[[package]]
+name = "rs_gpio_bluepill"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "rs_bluepill",
+ "rs_mcu_traits",
+]
+
+[[package]]
+name = "rs_i2c_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+]
+
+[[package]]
+name = "rs_mcu_traits"
+version = "0.1.0"
+
+[[package]]
+name = "rs_multi_pulse_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+]
+
+[[package]]
+name = "rs_pinout48_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_afio_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+]
+
+[[package]]
+name = "rs_rcu_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_mcu_traits",
+]
+
+[[package]]
+name = "rs_rtos"
+version = "0.1.0"
+dependencies = [
+ "cfg-if",
+ "critical-section",
+ "cty",
+]
+
+[[package]]
+name = "rs_spi_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+ "rs_rtos",
+]
+
+[[package]]
+name = "rs_timer_bluepill"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "rs_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+ "rs_pinout48_bluepill",
+ "rs_rcu_bluepill",
+]
+
+[[package]]
+name = "rs_uart_bluepill"
+version = "0.1.0"
+dependencies = [
+ "rs_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+ "rs_mcu_traits",
+ "rs_rcu_bluepill",
+ "rs_rtos",
+]
+
+[[package]]
 name = "rust_esprit"
 version = "0.0.0"
 dependencies = [
  "cfg-if",
+ "critical-section",
  "cty",
- "heapless",
+ "rs_adc_bluepill",
+ "rs_afio_bluepill",
+ "rs_bluepill",
+ "rs_ch32v3x",
+ "rs_dma_bluepill",
+ "rs_exti_bluepill",
+ "rs_fmc_bluepill",
+ "rs_gd32fx",
+ "rs_gpio_bluepill",
+ "rs_i2c_bluepill",
+ "rs_mcu_traits",
+ "rs_multi_pulse_bluepill",
+ "rs_pinout48_bluepill",
+ "rs_rcu_bluepill",
+ "rs_rtos",
+ "rs_spi_bluepill",
+ "rs_timer_bluepill",
+ "rs_uart_bluepill",
  "ufmt",
 ]
 
@@ -221,24 +336,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
-name = "strum"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
-
-[[package]]
-name = "strum_macros"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.114",
-]
-
-[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -248,23 +345,6 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
-
-[[package]]
-name = "syn"
-version = "2.0.114"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4d107df263a3013ef9b1879b0df87d706ff80f65a86ea879bd9c31f9b307c2a"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
-]
-
-[[package]]
-name = "typenum"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "562d481066bde0658276a35467c4af00bdc6ee726305698a55b86e61d7ad82bb"
 
 [[package]]
 name = "ufmt"
@@ -284,7 +364,7 @@ checksum = "d337d3be617449165cb4633c8dece429afd83f84051024079f97ad32a9663716"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 1.0.109",
+ "syn",
 ]
 
 [[package]]

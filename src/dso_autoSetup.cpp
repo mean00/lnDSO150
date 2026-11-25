@@ -9,6 +9,15 @@
 #include "dso_display.h"
 #include "math.h"
 
+#ifdef LN_ENABLE_RUST
+extern "C" void rs_auto_setup();
+
+void autoSetup()
+{
+    rs_auto_setup();
+}
+#else
+
 static bool autoSetupVoltage(bool setTrigger);
 static bool autoSetupFrequency();
 static void autoTrigger();
@@ -175,3 +184,4 @@ void autoTrigger()
     else
         DSOCapture::setTriggerMode(DSOCapture::Trigger_Run);
 }
+#endif

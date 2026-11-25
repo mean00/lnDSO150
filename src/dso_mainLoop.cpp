@@ -20,6 +20,30 @@ extern DSOControl *control;
 float *captureBuffer;
 uint8_t *displayData;
 
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    void rs_redraw_everything();
+    void rs_control_cb(int evt);
+    void rs_capture_cb();
+    [[noreturn]] void rs_main_loop_run();
+}
+
+void ControlCb(DSOControl::DSOEvent evt)
+{
+    rs_control_cb(static_cast<int>(evt));
+}
+
+void CaptureCb()
+{
+    rs_capture_cb();
+}
+
+void redrawEverything()
+{
+    rs_redraw_everything();
+}
+#else
 /**
  *
  * @param evt
@@ -61,6 +85,7 @@ void redrawEverything()
     DSODisplay::drawCoupling(control->geCouplingStateAsText(), false);
     DSODisplay::drawTrigger(DSOCapture::getTriggerModeAsText(), false);
 }
+#endif
 
 /**
  *
@@ -105,6 +130,9 @@ void mainLoop()
 #endif
 
     // and go!
+#ifdef LN_ENABLE_RUST
+    rs_main_loop_run();
+#else
     int loop = 0;
     while (1)
     {
@@ -140,5 +168,6 @@ void mainLoop()
         }
         show::showTriggerState();
     }
+#endif
 }
 // EOF
