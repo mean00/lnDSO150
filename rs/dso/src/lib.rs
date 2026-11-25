@@ -9,3 +9,4 @@ pub mod main_loop;
 pub mod port_arbiter;
 pub mod show_capture;
 pub mod test_signal;
+pub mod ui_functions;

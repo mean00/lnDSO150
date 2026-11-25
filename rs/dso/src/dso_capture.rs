@@ -150,6 +150,24 @@ unsafe extern "C" {
     #[link_name = "_ZN10DSOCapture20getTriggerModeAsTextEv"]
     fn cpp_get_trigger_mode_as_text() -> *const u8;
 
+    #[link_name = "_ZN10DSOCapture15getVoltageRangeEv"]
+    fn cpp_get_voltage_range() -> VoltageRange;
+
+    #[link_name = "_ZN10DSOCapture21getVoltageRangeAsTextEv"]
+    fn cpp_get_voltage_range_as_text() -> *const u8;
+
+    #[link_name = "_ZN10DSOCapture14getTriggerModeEv"]
+    fn cpp_get_trigger_mode() -> TriggerMode;
+
+    #[link_name = "_ZN10DSOCapture17getTriggerVoltageEv"]
+    fn cpp_get_trigger_voltage() -> f32;
+
+    #[link_name = "_ZN10DSOCapture11getTimeBaseEv"]
+    fn cpp_get_time_base() -> TimeBase;
+
+    #[link_name = "_ZN10DSOCapture17getTimeBaseAsTextEv"]
+    fn cpp_get_time_base_as_text() -> *const u8;
+
     static mut captureBuffer: *mut f32;
 
     #[link_name = "_Z16setVoltageOffsetf"]
@@ -247,6 +265,30 @@ impl DSOCapture {
 
     pub fn get_trigger_mode_as_text() -> *const u8 {
         unsafe { cpp_get_trigger_mode_as_text() }
+    }
+
+    pub fn get_voltage_range() -> VoltageRange {
+        unsafe { cpp_get_voltage_range() }
+    }
+
+    pub fn get_voltage_range_as_text() -> *const u8 {
+        unsafe { cpp_get_voltage_range_as_text() }
+    }
+
+    pub fn get_trigger_mode() -> TriggerMode {
+        unsafe { cpp_get_trigger_mode() }
+    }
+
+    pub fn get_trigger_voltage() -> f32 {
+        unsafe { cpp_get_trigger_voltage() }
+    }
+
+    pub fn get_time_base() -> TimeBase {
+        unsafe { cpp_get_time_base() }
+    }
+
+    pub fn get_time_base_as_text() -> *const u8 {
+        unsafe { cpp_get_time_base_as_text() }
     }
 }
 

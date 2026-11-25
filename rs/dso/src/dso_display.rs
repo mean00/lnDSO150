@@ -33,6 +33,24 @@ unsafe extern "C" {
 
     #[link_name = "_ZN10DSODisplay11drawTriggerEPKcb"]
     fn cpp_draw_trigger(text: *const u8, inverted: bool);
+
+    #[link_name = "_ZN10DSODisplay8drawVoltEPKcb"]
+    fn cpp_draw_volt(text: *const u8, inverted: bool);
+
+    #[link_name = "_ZN10DSODisplay16printOffsetValueEfb"]
+    fn cpp_print_offset_value(v: f32, inverted: bool);
+
+    #[link_name = "_ZN10DSODisplay18drawVoltageTriggerEbi"]
+    fn cpp_draw_voltage_trigger(draw: bool, line: i32);
+
+    #[link_name = "_ZN10DSODisplay17printTriggerValueEfb"]
+    fn cpp_print_trigger_value(v: f32, inverted: bool);
+
+    #[link_name = "_ZN10DSODisplay8drawTimeEPKcb"]
+    fn cpp_draw_time(text: *const u8, inverted: bool);
+
+    #[link_name = "_ZN10DSODisplay10drawArmingEPKcb"]
+    fn cpp_draw_arming(text: *const u8, inverted: bool);
 }
 
 pub struct DSODisplay;
@@ -80,5 +98,29 @@ impl DSODisplay {
 
     pub fn draw_trigger(text: *const u8, inverted: bool) {
         unsafe { cpp_draw_trigger(text, inverted) };
+    }
+
+    pub fn draw_volt(text: *const u8, inverted: bool) {
+        unsafe { cpp_draw_volt(text, inverted) };
+    }
+
+    pub fn print_offset_value(v: f32, inverted: bool) {
+        unsafe { cpp_print_offset_value(v, inverted) };
+    }
+
+    pub fn draw_voltage_trigger(draw: bool, line: i32) {
+        unsafe { cpp_draw_voltage_trigger(draw, line) };
+    }
+
+    pub fn print_trigger_value(v: f32, inverted: bool) {
+        unsafe { cpp_print_trigger_value(v, inverted) };
+    }
+
+    pub fn draw_time(text: *const u8, inverted: bool) {
+        unsafe { cpp_draw_time(text, inverted) };
+    }
+
+    pub fn draw_arming(text: *const u8, inverted: bool) {
+        unsafe { cpp_draw_arming(text, inverted) };
     }
 }
