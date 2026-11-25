@@ -1,5 +1,5 @@
 
-include(${ESPRIT_ROOT}/libraries/tinyUsb/tiny.cmake)
+include(${ESPRIT_ROOT}/cpp/libraries/tinyUsb/tiny.cmake)
 
 add_library(  usbLib STATIC
                dso_usbd.cpp
