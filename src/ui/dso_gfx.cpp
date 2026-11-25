@@ -13,6 +13,80 @@
 static ili9341 *tft = NULL;
 extern DSO_portArbitrer *arbitrer;
 
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    void rs_dso_gfx_set_text_color(int fg, int bg);
+    void rs_dso_gfx_clear(int color);
+    void rs_dso_gfx_clear_body(int color);
+    void rs_dso_gfx_new_page(const char *title);
+    void rs_dso_gfx_print_menu_title(const char *title);
+    void rs_dso_gfx_subtitle(const char *title);
+    void rs_dso_gfx_bottom_line(const char *text);
+    void rs_dso_gfx_center(const char *text, int y);
+    void rs_dso_gfx_markup(const char *text);
+    void rs_dso_gfx_printxy(int x, int y, const char *text);
+    void rs_dso_gfx_print_button(int x, int y, int w, const char *text, int fg, int bg, int r);
+}
+void DSO_GFX::init(ili9341 *i)
+{
+    tft = i;
+}
+void DSO_GFX::setSmallFont()
+{
+    if (tft)
+        tft->setFontSize(ili9341::SmallFont);
+}
+void DSO_GFX::setBigFont(bool big)
+{
+    if (tft)
+        tft->setFontSize(big ? ili9341::BigFont : ili9341::MediumFont);
+}
+void DSO_GFX::setTextColor(int fg, int bg)
+{
+    rs_dso_gfx_set_text_color(fg, bg);
+}
+void DSO_GFX::clear(int color)
+{
+    rs_dso_gfx_clear(color);
+}
+void DSO_GFX::clearBody(int color)
+{
+    rs_dso_gfx_clear_body(color);
+}
+void DSO_GFX::newPage(const char *title)
+{
+    rs_dso_gfx_new_page(title);
+}
+void DSO_GFX::printMenuTitle(const char *title)
+{
+    rs_dso_gfx_print_menu_title(title);
+}
+void DSO_GFX::subtitle(const char *title)
+{
+    rs_dso_gfx_subtitle(title);
+}
+void DSO_GFX::bottomLine(const char *text)
+{
+    rs_dso_gfx_bottom_line(text);
+}
+void DSO_GFX::center(const char *text, int y)
+{
+    rs_dso_gfx_center(text, y);
+}
+void DSO_GFX::markup(const char *text)
+{
+    rs_dso_gfx_markup(text);
+}
+void DSO_GFX::printxy(int x, int y, const char *text)
+{
+    rs_dso_gfx_printxy(x, y, text);
+}
+void DSO_GFX::printButton(int x, int y, int w, const char *text, int fg, int bg, int r)
+{
+    rs_dso_gfx_print_button(x, y, w, text, fg, bg, r);
+}
+#else
 void DSO_GFX::init(ili9341 *i)
 {
     tft = i;
@@ -231,5 +305,5 @@ void DSO_GFX::markup(const char *t)
 {
     DSO_GFX_markup(t);
 }
-
+#endif
 // EOF

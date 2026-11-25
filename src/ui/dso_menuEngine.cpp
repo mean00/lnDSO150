@@ -39,6 +39,31 @@ MenuManager::~MenuManager()
  * @return
  */
 
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    void rs_menu_print_entry(bool onoff, int line, const char *text);
+    void rs_menu_print_prefix(bool onoff, int line, const char *text);
+    void rs_menu_print_title(const char *text);
+    void rs_menu_print_back_hint();
+}
+void MenuManager::printMenuEntry(bool onoff, int line, const char *text)
+{
+    rs_menu_print_entry(onoff, line, text);
+}
+void MenuManager::printPrefix(bool onoff, int line, const char *text)
+{
+    rs_menu_print_prefix(onoff, line, text);
+}
+void MenuManager::printMenuTitle(const char *text)
+{
+    rs_menu_print_title(text);
+}
+void MenuManager::printBackHint()
+{
+    rs_menu_print_back_hint();
+}
+#else
 static void setColor(bool onoff, int &fg, int &bg)
 {
     if (onoff)
@@ -83,6 +108,7 @@ void MenuManager::printBackHint()
     // DSO_GFX::printxy(-5,-1,"Back");
     DSO_GFX::setTextColor(ILI_GREEN, ILI_BLACK);
 }
+#endif
 /**
  *
  */

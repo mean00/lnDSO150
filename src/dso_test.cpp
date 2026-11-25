@@ -14,6 +14,13 @@
 #include "lnStopWatch.h"
 #include "pinConfiguration.h"
 
+#ifdef LN_ENABLE_RUST
+extern "C" void rs_test_func();
+void testFunc()
+{
+    rs_test_func();
+}
+#else
 void testFunc()
 {
     DSODisplay::clearScreen();
@@ -23,3 +30,4 @@ void testFunc()
     {
     }
 }
+#endif

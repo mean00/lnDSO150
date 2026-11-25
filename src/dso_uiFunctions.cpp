@@ -25,6 +25,66 @@ struct UI_eventCallbacks
 };
 
 extern void menuManagement(DSOControl *control);
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    void rs_volt_menu_redraw(bool on);
+    void rs_volt_menu_incdec(int inc);
+    void rs_volt_offset_redraw(bool on);
+    void rs_volt_offset_incdec(int inc);
+    void rs_volt_trigger_redraw(bool on);
+    void rs_volt_trigger_incdec(int inc);
+    void rs_volt_trigger_value_redraw(bool on);
+    void rs_volt_trigger_value_incdec(int inc);
+    void rs_time_redraw(bool on);
+    void rs_time_incdec(int inc);
+    void rs_arming_redraw(bool on);
+}
+void voltMenu_redraw(bool on)
+{
+    rs_volt_menu_redraw(on);
+}
+void voltMenu_incdec(int inc)
+{
+    rs_volt_menu_incdec(inc);
+}
+void voltOffset_redraw(bool on)
+{
+    rs_volt_offset_redraw(on);
+}
+void voltOffset_incdec(int inc)
+{
+    rs_volt_offset_incdec(inc);
+}
+void voltTrigger_redraw(bool on)
+{
+    rs_volt_trigger_redraw(on);
+}
+void voltTrigger_incdec(int inc)
+{
+    rs_volt_trigger_incdec(inc);
+}
+void voltTriggerValue_redraw(bool on)
+{
+    rs_volt_trigger_value_redraw(on);
+}
+void voltTriggerValue_incdec(int inc)
+{
+    rs_volt_trigger_value_incdec(inc);
+}
+void time_redraw(bool on)
+{
+    rs_time_redraw(on);
+}
+void time_incdec(int inc)
+{
+    rs_time_incdec(inc);
+}
+void arming_redraw(bool on)
+{
+    rs_arming_redraw(on);
+}
+#else
 // Volt / Offset
 void voltMenu_redraw(bool on)
 {
@@ -149,6 +209,7 @@ void arming_redraw(bool on)
     Logger("stat redraw : redraw %d\n", on);
     DSODisplay::drawArming(ArmingAsString[DSOCaptureState::getArmingMode()], on);
 }
+#endif
 /**
  *
  * @param inc

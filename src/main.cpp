@@ -61,6 +61,10 @@ void setup()
 
     DSO_GFX::init(ili);
     DSODisplay::init(ili);
+#ifdef LN_ENABLE_RUST
+    extern "C" void rs_init_rust_tft();
+    rs_init_rust_tft();
+#endif
 
     arbitrer = new DSO_portArbitrer(1, PortBMutex); // arbitrer must be created with screen already set up
 
