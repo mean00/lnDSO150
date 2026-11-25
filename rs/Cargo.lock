@@ -41,6 +41,7 @@ version = "0.1.0"
 dependencies = [
  "cty",
  "heapless",
+ "ili9341",
  "rust_esprit",
  "ufmt",
 ]
@@ -74,6 +75,20 @@ dependencies = [
  "spin",
  "stable_deref_trait",
  "ufmt-write",
+]
+
+[[package]]
+name = "heatshrink_byte"
+version = "0.1.0"
+source = "git+https://github.com/mean00/heatshrink#ba7810a670cb8a8e6b6b89ef1fe606555e1258bd"
+
+[[package]]
+name = "ili9341"
+version = "0.1.0"
+dependencies = [
+ "cty",
+ "heatshrink_byte",
+ "simpler_gfx",
 ]
 
 [[package]]
@@ -319,6 +334,14 @@ name = "semver"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d767eb0aabc880b29956c35734170f26ed551a859dbd361d140cdbeca61ab1e2"
+
+[[package]]
+name = "simpler_gfx"
+version = "0.1.0"
+source = "git+https://github.com/mean00/simpler_gfx.git#9676e2137f25664de51561926111af783c5e83f9"
+dependencies = [
+ "cty",
+]
 
 [[package]]
 name = "spin"

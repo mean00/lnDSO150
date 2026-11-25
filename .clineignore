@@ -1,0 +1,10 @@
+# Block everything outside the project root
+/*
+!/*
+
+# But block common system locations just in case
+/home/*
+/root/*
+/etc/*
+/var/*
+/usr/*

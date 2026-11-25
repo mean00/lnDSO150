@@ -5,6 +5,7 @@ use rust_esprit::delay_ms;
 
 use crate::dso_capture::DSOCapture;
 use crate::dso_display::DSODisplay;
+use crate::dso_gfx::DsoGfx;
 use crate::show_capture::ShowCapture;
 
 const DSO_EVT_UI: u32 = 1 << 0;
@@ -33,9 +34,6 @@ unsafe extern "C" {
     #[link_name = "_ZN10DSOControl16getCouplingStateEv"]
     fn control_coupling_state(ctrl: *mut c_void) -> i32;
 
-    #[link_name = "_ZN7DSO_GFX12setSmallFontEv"]
-    fn gfx_set_small_font();
-
     #[link_name = "_ZN2ui14processUiEventEv"]
     fn ui_process_event();
 }
@@ -45,7 +43,7 @@ pub struct MainLoop;
 impl MainLoop {
     pub fn redraw_everything() {
         DSODisplay::cleanup();
-        unsafe { gfx_set_small_font() };
+        DsoGfx::set_small_font();
         DSODisplay::draw_grid();
         DSODisplay::draw_stats_background();
         let coupling_txt = unsafe { control_coupling_text(control) };

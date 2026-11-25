@@ -13,6 +13,7 @@ cty = "0.2.2"
 rust_esprit = { workspace = true  }
 ufmt = { workspace = true }
 heapless = { workspace = true }
+ili9341 = { path = "../../externals/simplerILI9341/rust/ili9341" }
 #
 [lib]
 name = "dso"

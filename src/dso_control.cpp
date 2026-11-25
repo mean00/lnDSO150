@@ -275,6 +275,13 @@ static void trampoline(void *a)
  *
  * @return
  */
+#ifdef LN_ENABLE_RUST
+extern "C" const char *rs_dso_control_coupling_text(int c);
+const char *DSOControl::geCouplingStateAsText()
+{
+    return rs_dso_control_coupling_text(static_cast<int>(couplingState));
+}
+#else
 const char *DSOControl::geCouplingStateAsText()
 {
     switch (couplingState)
@@ -294,6 +301,7 @@ const char *DSOControl::geCouplingStateAsText()
     }
     return "???";
 }
+#endif
 /**
  *
  * @return
