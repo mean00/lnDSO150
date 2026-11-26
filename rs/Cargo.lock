@@ -42,7 +42,13 @@ dependencies = [
  "cty",
  "heapless",
  "ili9341",
+ "rs_adc_bluepill",
+ "rs_dma_bluepill",
+ "rs_gpio_bluepill",
+ "rs_rtos",
+ "rs_timer_bluepill",
  "rust_esprit",
+ "simpler_gfx",
  "ufmt",
 ]
 

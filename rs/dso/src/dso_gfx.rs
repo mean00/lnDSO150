@@ -1,47 +1,13 @@
-//! Direct FFI bindings to C++ `DSO_GFX` static methods via Itanium mangled symbols.
+//! Native Rust `DsoGfx` on top of `ili9341::Ili9341`.
 
-unsafe extern "C" {
-    #[link_name = "_ZN7DSO_GFX12setSmallFontEv"]
-    fn cpp_set_small_font();
-
-    #[link_name = "_ZN7DSO_GFX10setBigFontEb"]
-    fn cpp_set_big_font(big: bool);
-
-    #[link_name = "_ZN7DSO_GFX12setTextColorEii"]
-    fn cpp_set_text_color(fg: i32, bg: i32);
-
-    #[link_name = "_ZN7DSO_GFX5clearEi"]
-    fn cpp_clear(color: i32);
-
-    #[link_name = "_ZN7DSO_GFX9clearBodyEi"]
-    fn cpp_clear_body(color: i32);
-
-    #[link_name = "_ZN7DSO_GFX7newPageEPKc"]
-    fn cpp_new_page(title: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX14printMenuTitleEPKc"]
-    fn cpp_print_menu_title(title: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX8subtitleEPKc"]
-    fn cpp_subtitle(title: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX10bottomLineEPKc"]
-    fn cpp_bottom_line(text: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX6centerEPKci"]
-    fn cpp_center(text: *const u8, y: i32);
-
-    #[link_name = "_ZN7DSO_GFX6markupEPKc"]
-    fn cpp_markup(text: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX7printxyEiiPKc"]
-    fn cpp_printxy(x: i32, y: i32, text: *const u8);
-
-    #[link_name = "_ZN7DSO_GFX11printButtonEiiiPKciii"]
-    fn cpp_print_button(x: i32, y: i32, w: i32, text: *const u8, fg: i32, bg: i32, r: i32);
-}
+use ili9341::ili9341::FontFamily;
 
 pub struct DsoGfx;
+
+#[inline(always)]
+fn gfx() -> DsoGfxNative<'static, 'static> {
+    DsoGfxNative::new(unsafe { crate::ili_8bit::rust_tft() })
+}
 
 impl DsoGfx {
     fn cstr_to_str<'a>(p: *const u8) -> &'a str {
@@ -52,65 +18,59 @@ impl DsoGfx {
     }
 
     pub fn set_small_font() {
-        unsafe { cpp_set_small_font() };
+        gfx().tft.set_font_size(FontFamily::SmallFont);
     }
 
     pub fn set_big_font(big: bool) {
-        unsafe { cpp_set_big_font(big) };
+        gfx().tft.set_font_size(if big {
+            FontFamily::BigFont
+        } else {
+            FontFamily::MediumFont
+        });
     }
 
     pub fn set_text_color(fg: i32, bg: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| tft.set_text_color(fg as u16, bg as u16));
+        gfx().tft.set_text_color(fg as u16, bg as u16);
     }
 
     pub fn clear(color: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).clear(color as u16));
+        gfx().clear(color as u16);
     }
 
     pub fn clear_body(color: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).clear_body(color as u16));
+        gfx().clear_body(color as u16);
     }
 
-    pub fn new_page(title: *const u8) {
-        let s = Self::cstr_to_str(title);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).new_page(s));
+    pub fn new_page(title: &str) {
+        gfx().new_page(title);
     }
 
-    pub fn print_menu_title(title: *const u8) {
-        let s = Self::cstr_to_str(title);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).print_menu_title(s));
+    pub fn print_menu_title(title: &str) {
+        gfx().print_menu_title(title);
     }
 
-    pub fn subtitle(title: *const u8) {
-        let s = Self::cstr_to_str(title);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).subtitle(s));
+    pub fn subtitle(title: &str) {
+        gfx().subtitle(title);
     }
 
-    pub fn bottom_line(text: *const u8) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).bottom_line(s));
+    pub fn bottom_line(text: &str) {
+        gfx().bottom_line(text);
     }
 
-    pub fn center(text: *const u8, y: i32) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).center(s, y as isize));
+    pub fn center(text: &str, y: i32) {
+        gfx().center(text, y as isize);
     }
 
-    pub fn markup(text: *const u8) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).markup(s));
+    pub fn markup(text: &str) {
+        gfx().markup(text);
     }
 
-    pub fn printxy(x: i32, y: i32, text: *const u8) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoGfxNative::new(tft).printxy(x as isize, y as isize, s));
+    pub fn printxy(x: i32, y: i32, text: &str) {
+        gfx().printxy(x as isize, y as isize, text);
     }
 
-    pub fn print_button(x: i32, y: i32, w: i32, text: *const u8, fg: i32, bg: i32, r: i32) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| {
-            DsoGfxNative::new(tft).print_button(x as isize, y as isize, w.max(0) as usize, s, fg as u16, bg as u16, r as u16)
-        });
+    pub fn print_button(x: i32, y: i32, w: i32, text: &str, fg: i32, bg: i32, r: i32) {
+        gfx().print_button(x as isize, y as isize, w.max(0) as usize, text, fg as u16, bg as u16, r as u16);
     }
 }
 
@@ -128,35 +88,35 @@ pub extern "C" fn rs_dso_gfx_clear_body(color: i32) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_new_page(title: *const u8) {
-    DsoGfx::new_page(title);
+    DsoGfx::new_page(DsoGfx::cstr_to_str(title));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_print_menu_title(title: *const u8) {
-    DsoGfx::print_menu_title(title);
+    DsoGfx::print_menu_title(DsoGfx::cstr_to_str(title));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_subtitle(title: *const u8) {
-    DsoGfx::subtitle(title);
+    DsoGfx::subtitle(DsoGfx::cstr_to_str(title));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_bottom_line(text: *const u8) {
-    DsoGfx::bottom_line(text);
+    DsoGfx::bottom_line(DsoGfx::cstr_to_str(text));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_center(text: *const u8, y: i32) {
-    DsoGfx::center(text, y);
+    DsoGfx::center(DsoGfx::cstr_to_str(text), y);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_markup(text: *const u8) {
-    DsoGfx::markup(text);
+    DsoGfx::markup(DsoGfx::cstr_to_str(text));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_printxy(x: i32, y: i32, text: *const u8) {
-    DsoGfx::printxy(x, y, text);
+    DsoGfx::printxy(x, y, DsoGfx::cstr_to_str(text));
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_dso_gfx_print_button(x: i32, y: i32, w: i32, text: *const u8, fg: i32, bg: i32, r: i32) {
-    DsoGfx::print_button(x, y, w, text, fg, bg, r);
+    DsoGfx::print_button(x, y, w, DsoGfx::cstr_to_str(text), fg, bg, r);
 }
 
 use ili9341::ili9341::Ili9341;
@@ -167,12 +127,12 @@ const ILI_BLACK: u16 = 0x0000;
 const ILI_WHITE: u16 = 0xFFFF;
 
 /// Native Rust `DSO_GFX` implementation on top of `ili9341::Ili9341`.
-pub struct DsoGfxNative<'a, A: ili9341::access::Ili9341Access> {
-    pub tft: &'a mut Ili9341<A>,
+pub struct DsoGfxNative<'a, 'b> {
+    pub tft: &'a mut Ili9341<'b>,
 }
 
-impl<'a, A: ili9341::access::Ili9341Access> DsoGfxNative<'a, A> {
-    pub fn new(tft: &'a mut Ili9341<A>) -> Self {
+impl<'a, 'b> DsoGfxNative<'a, 'b> {
+    pub fn new(tft: &'a mut Ili9341<'b>) -> Self {
         Self { tft }
     }
 

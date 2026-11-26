@@ -38,9 +38,19 @@ extern void testFunc();
 /**
  *
  */
+#ifdef LN_ENABLE_RUST
+extern "C"
+{
+    void rs_main_loop_run();
+}
+#endif
+
 void setup()
 {
     Logger("Setuping up DSO...\n");
+#ifdef LN_ENABLE_RUST
+    rs_main_loop_run();
+#else
     lnMutex *PortBMutex = new lnMutex;
 
     // arbitrer must be created with screen already set up
@@ -61,10 +71,6 @@ void setup()
 
     DSO_GFX::init(ili);
     DSODisplay::init(ili);
-#ifdef LN_ENABLE_RUST
-    extern "C" void rs_init_rust_tft();
-    rs_init_rust_tft();
-#endif
 
     arbitrer = new DSO_portArbitrer(1, PortBMutex); // arbitrer must be created with screen already set up
 
@@ -85,6 +91,7 @@ void setup()
         Logger("Nvm not operational, reformating... \n");
         nvm->format();
     }
+#endif
 }
 
 /**
@@ -94,7 +101,11 @@ void loop()
 {
 
     Logger("Starting DSO...\n");
+#ifdef LN_ENABLE_RUST
+    rs_main_loop_run();
+#else
     mainLoop();
+#endif
 }
 /**
  *

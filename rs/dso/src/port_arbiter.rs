@@ -2,34 +2,22 @@
 
 use core::ffi::c_void;
 use core::ptr::{read_volatile, write_volatile};
-use rust_esprit::{BinarySemaphore, OnceLock, time_us};
+use rs_rtos::sync::{BinarySemaphore, BinarySemaphoreStorage};
+use rust_esprit::time_us;
 
 unsafe extern "C" {
-    #[link_name = "_Z26lnGetGpioDirectionRegisteri"]
-    fn ln_get_gpio_direction_register(port: i32) -> *mut u32;
-
-    #[link_name = "_Z22lnGetGpioValueRegisteri"]
-    fn ln_get_gpio_value_register(port: i32) -> *mut u32;
-
     static mut lcdHasArbiter: bool;
 }
 
-static ARBITER_SEM: OnceLock<BinarySemaphore> = OnceLock::new();
+static ARBITER_SEM_STORAGE: BinarySemaphoreStorage = BinarySemaphoreStorage::new();
+static ARBITER_SEM: BinarySemaphore = BinarySemaphore::new_static(&ARBITER_SEM_STORAGE, true);
 
 fn lock() {
-    ARBITER_SEM
-        .get_or_init(|| {
-            let sem = BinarySemaphore::new();
-            sem.give();
-            sem
-        })
-        .take();
+    ARBITER_SEM.take();
 }
 
 fn unlock() {
-    if let Some(sem) = ARBITER_SEM.get() {
-        sem.give();
-    }
+    ARBITER_SEM.give();
 }
 
 #[inline(always)]
@@ -69,10 +57,8 @@ impl PortArbiterState {
     }
 
     fn init(&mut self, port: i32, _tex: *mut c_void) {
-        unsafe {
-            self.direction_port = ln_get_gpio_direction_register(port);
-            self.value_port = ln_get_gpio_value_register(port);
-        }
+        self.direction_port = rs_gpio_bluepill::port_direction_register(port as u32);
+        self.value_port = rs_gpio_bluepill::port_out_register(port as u32);
         self.max_lockout = 0;
     }
 
@@ -107,7 +93,11 @@ impl PortArbiterState {
         lock();
         wait_a_bit();
         (self.old_direction, self.old_direction2, self.old_input) = self.read_gpio();
-        self.write_gpio(self.input_direction, self.input_direction2, self.input_value);
+        self.write_gpio(
+            self.input_direction,
+            self.input_direction2,
+            self.input_value,
+        );
         wait_a_bit();
     }
 
@@ -140,69 +130,39 @@ impl PortArbiterState {
 
 static mut ARBITER: PortArbiterState = PortArbiterState::new();
 
+#[inline(always)]
+fn arbiter() -> &'static mut PortArbiterState {
+    unsafe { &mut *(&raw mut ARBITER) }
+}
+
 pub struct PortArbiter;
 
 impl PortArbiter {
     pub fn init(port: i32, tex: *mut c_void) {
-        unsafe { (*(&raw mut ARBITER)).init(port, tex) };
+        arbiter().init(port, tex);
     }
 
     pub fn set_input_direction(v: u32, v2: u32) {
-        unsafe { (*(&raw mut ARBITER)).set_input_direction(v, v2) };
+        arbiter().set_input_direction(v, v2);
     }
 
     pub fn set_input_value(v: u32) {
-        unsafe { (*(&raw mut ARBITER)).set_input_value(v) };
+        arbiter().set_input_value(v);
     }
 
     pub fn begin_input() {
-        unsafe { (*(&raw mut ARBITER)).begin_input() };
+        arbiter().begin_input();
     }
 
     pub fn end_input() {
-        unsafe { (*(&raw mut ARBITER)).end_input() };
+        arbiter().end_input();
     }
 
     pub fn begin_lcd() {
-        unsafe { (*(&raw mut ARBITER)).begin_lcd() };
+        arbiter().begin_lcd();
     }
 
     pub fn end_lcd() {
-        unsafe { (*(&raw mut ARBITER)).end_lcd() };
+        arbiter().end_lcd();
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_init(port: i32, tex: *mut c_void) {
-    PortArbiter::init(port, tex);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_set_input_direction(v: u32, v2: u32) {
-    PortArbiter::set_input_direction(v, v2);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_set_input_value(v: u32) {
-    PortArbiter::set_input_value(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_begin_input() {
-    PortArbiter::begin_input();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_end_input() {
-    PortArbiter::end_input();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_begin_lcd() {
-    PortArbiter::begin_lcd();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_port_arbiter_end_lcd() {
-    PortArbiter::end_lcd();
 }

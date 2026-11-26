@@ -31,21 +31,29 @@ class lnDSOAdc : public lnBaseAdc
     };
 
     lnDSOAdc(int instance, int timer, int channel);
+#ifdef LN_ENABLE_RUST
+    bool setCallbacks(const lnDSOADCCallbacks *cb);
+#else
     bool setCallbacks(const lnDSOADCCallbacks *cb)
     {
         _cb = cb;
         return true;
     }
+#endif
     virtual ~lnDSOAdc();
     bool setSource(int fq, lnPin pins, lnADC_DIVIDER divider, lnADC_CYCLES cycles, int overSamplingLog2);
     bool startDmaTransfer(int n, uint16_t *output);
     bool startTriggeredDma(int n, uint16_t *output);
     bool setWatchdog(int low, int high);
     void stopCapture();
+#ifdef LN_ENABLE_RUST
+    void setCb(adcCb *c);
+#else
     void setCb(adcCb *c)
     {
         _captureCb = c;
     }
+#endif
     void endCapture();
 
   public:
@@ -59,14 +67,18 @@ class lnDSOAdc : public lnBaseAdc
     void armTimer();
     lnDSOADC_State _state;
     int _timer, _channel, _fq;
+#ifndef LN_ENABLE_RUST
     lnDMA _dma;
+#endif
     lnAdcTimer *_adcTimer;
     adcCb *_captureCb;
     lnPin _pin;
     int _nbSamples;
     uint16_t *_output;
     uint32_t _triggerLocation;
+#ifndef LN_ENABLE_RUST
     lnDelayTimer _delayTimer;
+#endif
     const lnDSOADCCallbacks *_cb;
 };
 

@@ -1,7 +1,7 @@
 //! Rust implementation of `dso_uiFunctions.cpp` callbacks (`UiFunctions`).
 
 use crate::capture_state::{ArmingMode, DsoCaptureState};
-use crate::dso_capture::{DSOCapture, NB_CAPTURE_VOLTAGE, TimeBase, TriggerMode, VoltageRange};
+use crate::dso_capture::DSOCapture;
 use crate::dso_display::DSODisplay;
 use crate::show_capture::ShowCapture;
 
@@ -13,11 +13,8 @@ impl UiFunctions {
     }
 
     pub fn volt_menu_incdec(inc: i32) {
-        let cur = DSOCapture::get_voltage_range() as i32;
-        let next = (cur + NB_CAPTURE_VOLTAGE + inc).rem_euclid(NB_CAPTURE_VOLTAGE);
-        if let Some(r) = VoltageRange::from_i32(next) {
-            DSOCapture::set_voltage_range(r);
-        }
+        let next = DSOCapture::get_voltage_range().step_capture(inc);
+        DSOCapture::set_voltage_range(next);
     }
 
     pub fn volt_offset_redraw(on: bool) {
@@ -36,15 +33,7 @@ impl UiFunctions {
     }
 
     pub fn volt_trigger_incdec(inc: i32) {
-        let mod_val = 1 + (TriggerMode::Run as i32);
-        let cur = DSOCapture::get_trigger_mode() as i32;
-        let next = (cur + inc).rem_euclid(mod_val);
-        let mode = match next {
-            0 => TriggerMode::Rising,
-            1 => TriggerMode::Falling,
-            2 => TriggerMode::Both,
-            _ => TriggerMode::Run,
-        };
+        let mode = DSOCapture::get_trigger_mode().step(inc);
         DSOCapture::stop_capture();
         DSOCapture::set_trigger_mode(mode);
         DSOCapture::start_capture(240);
@@ -70,23 +59,21 @@ impl UiFunctions {
     }
 
     pub fn time_incdec(inc: i32) {
-        let mod_val = 1 + (TimeBase::MAX as i32);
-        let cur = DSOCapture::get_time_base() as i32;
-        let next = (cur + inc).rem_euclid(mod_val);
-        if let Some(tb) = TimeBase::from_i32(next) {
-            DSOCapture::stop_capture();
-            DSOCapture::set_time_base(tb);
-            DSOCapture::start_capture(240);
-        }
+        let tb = DSOCapture::get_time_base().step(inc);
+        DSOCapture::stop_capture();
+        DSOCapture::set_time_base(tb);
+        DSOCapture::start_capture(240);
     }
 
     pub fn arming_redraw(on: bool) {
         let txt = match DsoCaptureState::get_arming_mode() {
-            ArmingMode::Single => c"Single".as_ptr().cast::<u8>(),
-            ArmingMode::Multi => c"Multi".as_ptr().cast::<u8>(),
-            ArmingMode::Invalid => c"???".as_ptr().cast::<u8>(),
+            ArmingMode::Single => "Single",
+            ArmingMode::Multi => "Multi",
+            ArmingMode::Invalid => "???",
         };
-        DSODisplay::draw_arming(txt, on);
+        crate::ili_8bit::with_rust_tft(|tft| {
+            crate::dso_display::DsoDisplayNative::new(tft).draw_arming(txt, on);
+        });
     }
 }
 

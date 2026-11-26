@@ -1,65 +1,11 @@
-//! Direct FFI bindings to C++ `DSODisplay` static methods via Itanium mangled symbols.
-
-unsafe extern "C" {
-    #[link_name = "_ZN10DSODisplay13drawAutoSetupEv"]
-    fn cpp_draw_auto_setup();
-
-    #[link_name = "_ZN10DSODisplay17drawAutoSetupStepEi"]
-    fn cpp_draw_auto_setup_step(step: i32);
-
-    #[link_name = "_ZN10DSODisplay6drawFqEi"]
-    fn cpp_draw_fq(fq: i32);
-
-    #[link_name = "_ZN10DSODisplay12drawWaveFormEiPKh"]
-    fn cpp_draw_wave_form(count: i32, data: *const u8);
-
-    #[link_name = "_ZN10DSODisplay10drawMinMaxEff"]
-    fn cpp_draw_min_max(mn: f32, mx: f32);
-
-    #[link_name = "_ZN10DSODisplay13drawTriggeredEb"]
-    fn cpp_draw_triggered(triggered: bool);
-
-    #[link_name = "_ZN10DSODisplay7cleanupEv"]
-    fn cpp_cleanup();
-
-    #[link_name = "_ZN10DSODisplay8drawGridEv"]
-    fn cpp_draw_grid();
-
-    #[link_name = "_ZN10DSODisplay19drawStatsBackGroundEv"]
-    fn cpp_draw_stats_background();
-
-    #[link_name = "_ZN10DSODisplay12drawCouplingEPKcb"]
-    fn cpp_draw_coupling(text: *const u8, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay11drawTriggerEPKcb"]
-    fn cpp_draw_trigger(text: *const u8, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay8drawVoltEPKcb"]
-    fn cpp_draw_volt(text: *const u8, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay16printOffsetValueEfb"]
-    fn cpp_print_offset_value(v: f32, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay18drawVoltageTriggerEbi"]
-    fn cpp_draw_voltage_trigger(draw: bool, line: i32);
-
-    #[link_name = "_ZN10DSODisplay17printTriggerValueEfb"]
-    fn cpp_print_trigger_value(v: f32, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay8drawTimeEPKcb"]
-    fn cpp_draw_time(text: *const u8, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay10drawArmingEPKcb"]
-    fn cpp_draw_arming(text: *const u8, inverted: bool);
-
-    #[link_name = "_ZN10DSODisplay11clearScreenEv"]
-    fn cpp_clear_screen();
-
-    #[link_name = "_ZN10DSODisplay11printStringEiiPKc"]
-    fn cpp_print_string(x: i32, y: i32, text: *const u8);
-}
+//! Native Rust `DSODisplay` on top of `ili9341::Ili9341`.
 
 pub struct DSODisplay;
+
+#[inline(always)]
+fn disp() -> DsoDisplayNative<'static, 'static> {
+    DsoDisplayNative::new(unsafe { crate::ili_8bit::rust_tft() })
+}
 
 impl DSODisplay {
     fn cstr_to_str<'a>(p: *const u8) -> &'a str {
@@ -70,15 +16,15 @@ impl DSODisplay {
     }
 
     pub fn draw_auto_setup() {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_auto_setup());
+        disp().draw_auto_setup();
     }
 
     pub fn draw_auto_setup_step(step: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_auto_setup_step(step));
+        disp().draw_auto_setup_step(step);
     }
 
     pub fn draw_fq(fq: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_fq(fq));
+        disp().draw_fq(fq);
     }
 
     pub fn draw_wave_form(count: i32, data: *const u8) {
@@ -86,73 +32,67 @@ impl DSODisplay {
             return;
         }
         let slice = unsafe { core::slice::from_raw_parts(data, count as usize) };
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_wave_form(count as usize, slice));
+        disp().draw_wave_form(count as usize, slice);
     }
 
     pub fn draw_min_max(mn: f32, mx: f32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_min_max(mn, mx));
+        disp().draw_min_max(mn, mx);
     }
 
     pub fn draw_triggered(triggered: bool) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_triggered(triggered));
+        disp().draw_triggered(triggered);
     }
 
     pub fn cleanup() {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).cleanup());
+        disp().cleanup();
     }
 
     pub fn draw_grid() {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_grid());
+        disp().draw_grid();
     }
 
     pub fn draw_stats_background() {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_stats_background());
+        disp().draw_stats_background();
     }
 
-    pub fn draw_coupling(text: *const u8, inverted: bool) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_coupling(s, inverted));
+    pub fn draw_coupling(text: &str, inverted: bool) {
+        disp().draw_coupling(text, inverted);
     }
 
-    pub fn draw_trigger(text: *const u8, inverted: bool) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_trigger(s, inverted));
+    pub fn draw_trigger(text: &str, inverted: bool) {
+        disp().draw_trigger(text, inverted);
     }
 
-    pub fn draw_volt(text: *const u8, inverted: bool) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_volt(s, inverted));
+    pub fn draw_volt(text: &str, inverted: bool) {
+        disp().draw_volt(text, inverted);
     }
 
     pub fn print_offset_value(v: f32, inverted: bool) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).print_offset_value(v, inverted));
+        disp().print_offset_value(v, inverted);
     }
 
     pub fn draw_voltage_trigger(draw: bool, line: i32) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_voltage_trigger(draw, line));
+        disp().draw_voltage_trigger(draw, line);
     }
 
     pub fn print_trigger_value(v: f32, inverted: bool) {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).print_trigger_value(v, inverted));
+        disp().print_trigger_value(v, inverted);
     }
 
-    pub fn draw_time(text: *const u8, inverted: bool) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_time(s, inverted));
+    pub fn draw_time(text: &str, inverted: bool) {
+        disp().draw_time(text, inverted);
     }
 
-    pub fn draw_arming(text: *const u8, inverted: bool) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).draw_arming(s, inverted));
+    pub fn draw_arming(text: &str, inverted: bool) {
+        disp().draw_arming(text, inverted);
     }
 
     pub fn clear_screen() {
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).clear_screen());
+        disp().clear_screen();
     }
 
-    pub fn print_string(x: i32, y: i32, text: *const u8) {
-        let s = Self::cstr_to_str(text);
-        crate::ili_8bit::with_rust_tft(|tft| DsoDisplayNative::new(tft).print_string(x.max(0) as usize, y.max(0) as usize, s));
+    pub fn print_string(x: i32, y: i32, text: &str) {
+        disp().print_string(x.max(0) as usize, y.max(0) as usize, text);
     }
 }
 
@@ -165,20 +105,17 @@ const ILI_GREEN: u16 = 0x07E0;
 const ILI_RED: u16 = 0xF800;
 const ILI_YELLOW: u16 = 0xFFE0;
 
+static mut PREV_POS: [u8; 256] = [0; 256];
+static mut PREV_SIZE: [u8; 256] = [0; 256];
+
 /// Native Rust `DSODisplay` implementation on top of `ili9341::Ili9341`.
-pub struct DsoDisplayNative<'a, A: Ili9341Access> {
-    pub tft: &'a mut Ili9341<A>,
-    prev_pos: [u8; 256],
-    prev_size: [u8; 256],
+pub struct DsoDisplayNative<'a, 'b> {
+    pub tft: &'a mut Ili9341<'b>,
 }
 
-impl<'a, A: Ili9341Access> DsoDisplayNative<'a, A> {
-    pub fn new(tft: &'a mut Ili9341<A>) -> Self {
-        Self {
-            tft,
-            prev_pos: [0; 256],
-            prev_size: [0; 256],
-        }
+impl<'a, 'b> DsoDisplayNative<'a, 'b> {
+    pub fn new(tft: &'a mut Ili9341<'b>) -> Self {
+        Self { tft }
     }
 
     pub fn clear_screen(&mut self) {
@@ -186,8 +123,10 @@ impl<'a, A: Ili9341Access> DsoDisplayNative<'a, A> {
     }
 
     pub fn cleanup(&mut self) {
-        self.prev_pos.fill(0);
-        self.prev_size.fill(0);
+        unsafe {
+            (*(&raw mut PREV_POS)).fill(0);
+            (*(&raw mut PREV_SIZE)).fill(0);
+        }
         self.tft.fill_screen(ILI_BLACK);
     }
 
@@ -216,16 +155,18 @@ impl<'a, A: Ili9341Access> DsoDisplayNative<'a, A> {
 
     pub fn draw_wave_form(&mut self, count: usize, data: &[u8]) {
         let n = count.min(240).min(data.len());
+        let prev_pos = unsafe { &mut *(&raw mut PREV_POS) };
+        let prev_size = unsafe { &mut *(&raw mut PREV_SIZE) };
         for i in 0..n {
-            let old_p = self.prev_pos[i] as usize;
-            let old_s = self.prev_size[i] as usize;
+            let old_p = prev_pos[i] as usize;
+            let old_s = prev_size[i] as usize;
             if old_s > 0 {
                 self.tft.square(ILI_BLACK, i, old_p, 1, old_s);
             }
             let y = (data[i] as usize).min(199);
             self.tft.square(ILI_YELLOW, i, y, 1, 2);
-            self.prev_pos[i] = y as u8;
-            self.prev_size[i] = 2;
+            prev_pos[i] = y as u8;
+            prev_size[i] = 2;
         }
     }
 
@@ -345,61 +286,4 @@ fn fmt_i32<'a>(mut v: i32, suffix: &str, buf: &'a mut [u8; 24]) -> &'a str {
 fn fmt_f32_mv<'a>(v: f32, buf: &'a mut [u8; 24]) -> &'a str {
     let mv = (v * 1000.0) as i32;
     fmt_i32(mv, "mV", buf)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_clear_screen() {
-    DSODisplay::clear_screen();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_cleanup() {
-    DSODisplay::cleanup();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_grid() {
-    DSODisplay::draw_grid();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_stats_bg() {
-    DSODisplay::draw_stats_background();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_volt(text: *const u8, inv: bool) {
-    DSODisplay::draw_volt(text, inv);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_time(text: *const u8, inv: bool) {
-    DSODisplay::draw_time(text, inv);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_trigger(text: *const u8, inv: bool) {
-    DSODisplay::draw_trigger(text, inv);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_arming(text: *const u8, inv: bool) {
-    DSODisplay::draw_arming(text, inv);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_coupling(text: *const u8, inv: bool) {
-    DSODisplay::draw_coupling(text, inv);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_fq(fq: i32) {
-    DSODisplay::draw_fq(fq);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_minmax(mn: f32, mx: f32) {
-    DSODisplay::draw_min_max(mn, mx);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_waveform(count: i32, data: *const u8) {
-    DSODisplay::draw_wave_form(count, data);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_draw_triggered(t: bool) {
-    DSODisplay::draw_triggered(t);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_display_print_string(x: i32, y: i32, text: *const u8) {
-    DSODisplay::print_string(x, y, text);
 }

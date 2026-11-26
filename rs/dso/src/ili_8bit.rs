@@ -2,30 +2,82 @@
 
 use core::ptr::write_volatile;
 use ili9341::access::Ili9341Access;
-use rust_esprit::{Gpio, Pin};
+use ili9341::ili9341_cmds::{
+    FAKE_DELAY_COMMAND, ILI9341_MADCTL, ILI9341_MADCTL_BGR, ILI9341_MADCTL_MV, ILI9341_MADCTL_MX,
+    ILI9341_MADCTL_MY, ST7735_CASET, ST7735_RAMWR, ST7735_RASET,
+};
+use ili9341::ili9341_init_sequence::{DSO_RESET, DSO_WAKEUP};
+use rust_esprit::{Gpio, Pin, delay_ms};
 
 use crate::port_arbiter::PortArbiter;
-
-const ILI9341_CASET: u8 = 0x2A;
-const ILI9341_PASET: u8 = 0x2B;
-const ILI9341_RAMWR: u8 = 0x2C;
-const ILI9341_MADCTL: u8 = 0x36;
 
 pub struct Ili8BitAccess {
     cs: Pin,
     rs: Pin,
     wr: Pin,
+    rd: Pin,
+    reset: Pin,
     port_b_out: *mut u32,
 }
 
 impl Ili8BitAccess {
-    pub fn new(cs: Pin, rs: Pin, wr: Pin, port_b_out: *mut u32) -> Self {
-        Self {
+    pub fn new(cs: Pin, rs: Pin, wr: Pin, rd: Pin, reset: Pin, port_b_out: *mut u32) -> Self {
+        let mut s = Self {
             cs,
             rs,
             wr,
+            rd,
+            reset,
             port_b_out,
+        };
+        rs_gpio_bluepill::set_mode(s.cs, rs_gpio_bluepill::Mode::Output, 50);
+        rs_gpio_bluepill::set_mode(s.rs, rs_gpio_bluepill::Mode::Output, 50);
+        rs_gpio_bluepill::set_mode(s.wr, rs_gpio_bluepill::Mode::Output, 50);
+        rs_gpio_bluepill::set_mode(s.rd, rs_gpio_bluepill::Mode::Output, 50);
+        rs_gpio_bluepill::set_mode(s.reset, rs_gpio_bluepill::Mode::Output, 50);
+        let _ = Gpio::write(&mut s.cs, true);
+        let _ = Gpio::write(&mut s.rs, true);
+        let _ = Gpio::write(&mut s.wr, true);
+        let _ = Gpio::write(&mut s.rd, true);
+        let _ = Gpio::write(&mut s.reset, false);
+        delay_ms(10);
+        let _ = Gpio::write(&mut s.reset, true);
+        delay_ms(10);
+        s.send_init_sequence(DSO_RESET);
+        s.send_init_sequence(DSO_WAKEUP);
+        s
+    }
+
+    fn send_init_sequence(&mut self, seq: &[u8]) {
+        let mut i = 0;
+        self.data_begin();
+        while i < seq.len() {
+            let cmd = seq[i];
+            i += 1;
+            if cmd == 0 {
+                break;
+            }
+            if cmd == FAKE_DELAY_COMMAND {
+                if i < seq.len() {
+                    delay_ms(seq[i] as u32);
+                    i += 1;
+                }
+                continue;
+            }
+            self.write_cmd(cmd);
+            if i >= seq.len() {
+                break;
+            }
+            let argc = seq[i] as usize;
+            i += 1;
+            for _ in 0..argc {
+                if i < seq.len() {
+                    self.write_bus(seq[i]);
+                    i += 1;
+                }
+            }
         }
+        self.data_end();
     }
 
     #[inline(always)]
@@ -58,10 +110,10 @@ impl Ili9341Access for Ili8BitAccess {
 
     fn update_hw_rotation(&mut self, rotation: usize) {
         let madctl = match rotation & 3 {
-            0 => 0x48,
-            1 => 0x28,
-            2 => 0x88,
-            _ => 0xE8,
+            0 => ILI9341_MADCTL_MX | ILI9341_MADCTL_BGR,
+            1 => ILI9341_MADCTL_MV | ILI9341_MADCTL_BGR,
+            2 => ILI9341_MADCTL_MY | ILI9341_MADCTL_BGR,
+            _ => ILI9341_MADCTL_MY | ILI9341_MADCTL_MX | ILI9341_MADCTL_MV | ILI9341_MADCTL_BGR,
         };
         self.data_begin();
         self.write_cmd(ILI9341_MADCTL);
@@ -72,13 +124,13 @@ impl Ili9341Access for Ili8BitAccess {
     fn set_address(&mut self, x: usize, y: usize, w: usize, h: usize) {
         let x1 = x + w - 1;
         let y1 = y + h - 1;
-        self.write_cmd(ILI9341_CASET);
+        self.write_cmd(ST7735_CASET);
         self.send_word(x as u16);
         self.send_word(x1 as u16);
-        self.write_cmd(ILI9341_PASET);
+        self.write_cmd(ST7735_RASET);
         self.send_word(y as u16);
         self.send_word(y1 as u16);
-        self.write_cmd(ILI9341_RAMWR);
+        self.write_cmd(ST7735_RAMWR);
     }
 
     fn data_begin(&mut self) {
@@ -94,25 +146,46 @@ impl Ili9341Access for Ili8BitAccess {
 
 use ili9341::ili9341::Ili9341;
 
-unsafe extern "C" {
-    #[link_name = "_Z22lnGetGpioValueRegisteri"]
-    fn ln_get_gpio_value_register(port: i32) -> *mut u32;
-}
+struct TftCell(core::cell::UnsafeCell<Option<alloc::boxed::Box<Ili9341<'static>>>>);
+unsafe impl Sync for TftCell {}
 
-static mut RUST_TFT: Option<Ili9341<Ili8BitAccess>> = None;
+impl TftCell {
+    const fn new() -> Self {
+        Self(core::cell::UnsafeCell::new(None))
+    }
 
-pub fn init_rust_tft() {
-    let port_b_out = unsafe { ln_get_gpio_value_register(1) };
-    let access = Ili8BitAccess::new(Pin::PC13, Pin::PC14, Pin::PC15, port_b_out);
-    let mut tft = Ili9341::new(access, 320, 240);
-    tft.set_rotation(1);
-    unsafe {
-        *(&raw mut RUST_TFT) = Some(tft);
+    #[inline(always)]
+    fn get_mut(&self) -> &mut Option<alloc::boxed::Box<Ili9341<'static>>> {
+        unsafe { &mut *self.0.get() }
     }
 }
 
-pub fn with_rust_tft<R>(f: impl FnOnce(&mut Ili9341<Ili8BitAccess>) -> R) -> Option<R> {
-    unsafe { (*(&raw mut RUST_TFT)).as_mut().map(f) }
+static RUST_TFT: TftCell = TftCell::new();
+
+pub fn init_rust_tft() {
+    let port_b_out = rs_gpio_bluepill::port_out_register(1);
+    let access = Ili8BitAccess::new(Pin::PC13, Pin::PC14, Pin::PC15, Pin::PA6, Pin::PB9, port_b_out);
+    let mut tft = Ili9341::new(
+        320,
+        240,
+        alloc::boxed::Box::new(access),
+        &crate::fonts::wareeb9::waree_bold9pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+    );
+    tft.set_rotation(1);
+    *RUST_TFT.get_mut() = Some(tft);
+}
+
+pub fn with_rust_tft<R>(f: impl FnOnce(&mut Ili9341<'static>) -> R) -> Option<R> {
+    RUST_TFT.get_mut().as_deref_mut().map(f)
+}
+
+/// # Safety
+/// Must be called after `init_rust_tft()`.
+#[inline(always)]
+pub unsafe fn rust_tft() -> &'static mut Ili9341<'static> {
+    unsafe { RUST_TFT.get_mut().as_deref_mut().unwrap_unchecked() }
 }
 
 #[unsafe(no_mangle)]

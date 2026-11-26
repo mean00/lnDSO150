@@ -27,22 +27,15 @@ impl ShowCapture {
     }
 
     fn convert_and_draw(nb: i32, offset: f32, gain2: f32, v_min: f32, v_max: f32) {
+        let n = nb.max(0) as usize;
         unsafe {
-            let cap = DSOCapture::capture_buffer_ptr();
-            let disp = displayData;
-            for i in 0..nb as isize {
-                let f = (*cap.offset(i) + offset) * gain2;
-                let mut d = f as i32;
-                d = 200 - d;
-                if d > 398 {
-                    d = 398;
-                }
-                if d < 0 {
-                    d = 0;
-                }
-                *disp.offset(i) = (d >> 1) as u8;
+            let cap = core::slice::from_raw_parts(DSOCapture::capture_buffer_ptr(), n);
+            let disp = core::slice::from_raw_parts_mut(displayData, n);
+            for (src, dst) in cap.iter().zip(disp.iter_mut()) {
+                let d = (200 - ((*src + offset) * gain2) as i32).clamp(0, 398);
+                *dst = (d >> 1) as u8;
             }
-            DSODisplay::draw_wave_form(nb, disp);
+            DSODisplay::draw_wave_form(nb, disp.as_ptr());
         }
         DSODisplay::draw_min_max(v_min, v_max);
     }

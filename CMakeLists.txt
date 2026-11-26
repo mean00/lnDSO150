@@ -29,7 +29,7 @@ OPTION(USE_SMALLFOOTPRINT       "Build for 64k flash targets"                   
 OPTION(USE_FNIRSI_BUTTON        "Use FNIRSI button layout"                          FALSE)
 OPTION(SIMPLER_ILI9341_2BPP_SUPPORT "Use grey colors"                               FALSE)
 OPTION(SIMPLER_ILI9341_FONT_COMPRESSION  "Use font compression"                     FALSE )
-OPTION(USE_RUST                  "Use rust "                                        FALSE )
+OPTION(USE_RUST                  "Use rust "                                        TRUE )
 
 set(LN_USB_NB_CDC  1 CACHE INTERNAL "")
 set(LN_USB_NB_HID  0 CACHE INTERNAL "")

@@ -14,10 +14,9 @@ fn sem() -> &'static BinarySemaphore {
 }
 
 fn auto_setup_voltage() -> bool {
-    let mut voltage = VoltageRange::V5 as i32;
-    let v_max = VoltageRange::MAX as i32;
+    let mut voltage = VoltageRange::V5;
     let mut tries = NB_CAPTURE_VOLTAGE + 2;
-    DSOCapture::set_voltage_range(VoltageRange::V5);
+    DSOCapture::set_voltage_range(voltage);
 
     loop {
         let _ = sem().try_take();
@@ -32,46 +31,44 @@ fn auto_setup_voltage() -> bool {
         }
         tries -= 1;
 
-        if x_max_abs > DSOCapture::get_max_voltage_value() && voltage < v_max {
-            voltage += 1;
-            if let Some(r) = VoltageRange::from_i32(voltage) {
-                DSOCapture::set_voltage_range(r);
+        if x_max_abs > DSOCapture::get_max_voltage_value() {
+            if let Some(next_v) = voltage.next() {
+                voltage = next_v;
+                DSOCapture::set_voltage_range(voltage);
+                continue;
             }
-            continue;
         }
-        if x_max_abs < DSOCapture::get_min_voltage_value() && voltage > 1 {
-            voltage -= 1;
-            if let Some(r) = VoltageRange::from_i32(voltage) {
-                DSOCapture::set_voltage_range(r);
+        if x_max_abs < DSOCapture::get_min_voltage_value() {
+            if let Some(prev_v) = voltage.prev() {
+                voltage = prev_v;
+                DSOCapture::set_voltage_range(voltage);
+                continue;
             }
-            continue;
         }
         return true;
     }
 }
 
 fn auto_setup_frequency() -> bool {
-    let mut tb_val = TimeBase::MIN as i32;
-    let tb_max = TimeBase::MAX as i32;
-    DSOCapture::set_time_base(TimeBase::MIN);
+    let mut tb = TimeBase::MIN;
+    DSOCapture::set_time_base(tb);
 
-    while tb_val <= tb_max {
+    loop {
         DSOCapture::start_capture(240);
         sem().take();
         let fq = DSOCapture::compute_frequency();
         if fq > 30 {
-            if let Some(tb) = TimeBase::from_i32(tb_val) {
-                let qfq = DSOCapture::time_base_to_frequency(tb);
-                if fq <= qfq * 4 {
-                    return true;
-                }
+            let qfq = DSOCapture::time_base_to_frequency(tb);
+            if fq <= qfq * 4 {
+                return true;
             }
         }
-        tb_val += 1;
-        if let Some(tb) = TimeBase::from_i32(tb_val) {
-            DSOCapture::set_time_base(tb);
-        } else {
-            break;
+        match tb.next() {
+            Some(next_tb) => {
+                tb = next_tb;
+                DSOCapture::set_time_base(tb);
+            }
+            None => break,
         }
     }
 

@@ -1,17 +1,17 @@
 //! Rust implementation of `dso_test.cpp` (`DsoTest`).
 
-use crate::dso_display::DSODisplay;
+use crate::dso_display::DsoDisplayNative;
+use crate::ili_8bit::with_rust_tft;
 
 pub struct DsoTest;
 
 impl DsoTest {
     pub fn test_func() {
-        DSODisplay::clear_screen();
-        DSODisplay::print_string(
-            8,
-            64,
-            c"abcdefghijklmnop rstuvwxyz0123456789".as_ptr().cast::<u8>(),
-        );
+        with_rust_tft(|tft| {
+            let mut d = DsoDisplayNative::new(tft);
+            d.clear_screen();
+            d.print_string(8, 64, "abcdefghijklmnop rstuvwxyz0123456789");
+        });
     }
 }
 
