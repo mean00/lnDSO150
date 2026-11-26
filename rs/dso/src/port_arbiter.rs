@@ -60,6 +60,9 @@ impl PortArbiterState {
         self.direction_port = rs_gpio_bluepill::port_direction_register(port as u32);
         self.value_port = rs_gpio_bluepill::port_out_register(port as u32);
         self.max_lockout = 0;
+        unsafe {
+            write_volatile(self.direction_port, 0x3333_3333);
+        }
     }
 
     fn set_input_direction(&mut self, v: u32, v2: u32) {

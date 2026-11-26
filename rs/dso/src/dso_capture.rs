@@ -347,7 +347,7 @@ impl DSOCapture {
     }
 
     pub fn get_trigger_mode_as_text() -> &'static str {
-        Self::cstr_static(unsafe { cpp_get_trigger_mode_as_text() })
+        "Rise"
     }
 
     pub fn get_voltage_range() -> VoltageRange {

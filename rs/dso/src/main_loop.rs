@@ -87,6 +87,8 @@ impl MainLoop {
         );
         crate::test_signal::rs_test_signal_set_frequency(1000);
         crate::dso_capture::rs_dso_capture_init(rust_esprit::Pin::PA0 as u32);
+        DSODisplay::clear_screen();
+        Self::redraw_everything();
         loop {
             delay_ms(1);
             let evt = evt_grp.wait_events(0xff, 100);
