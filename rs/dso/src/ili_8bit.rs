@@ -1,10 +1,29 @@
 //! 8-bit parallel Port B `Ili9341Access` implementation for DSO150.
+//!
+//! This is the Rust transposition of `ili_ln8bits.cpp` (the C++ driver that
+//! is known to work on this hardware), and it must obey the same protocol:
+//!
+//!  * the data byte and its complement go out in **one** store to the port B
+//!    `BOP` register (the C++ `WR_DATA8()` macro): bits 7..0 set the bus,
+//!    bits 23..16 clear it. No read-modify-write, so the other port B users
+//!    (PB9 = LCD reset, PB12/PB13, encoder on PB14/PB15) are never touched,
+//!  * every command/data transfer is bracketed by `CS` low/high **and** by the
+//!    port B arbiter lock (`DSO_portBArbitrer`), so nothing else can steal the
+//!    bus in the middle of a transfer,
+//!  * `set_address()` is self contained (it asserts CS around CASET/RASET, like
+//!    `ln8bit9341::setAddress()`), while `data_begin()` re-issues
+//!    `MEMORYWRITE` (0x2C) like `ln8bit9341::dataBegin()`. The generic
+//!    `Ili9341` layer *also* wraps `flood_words()` in a `data_begin()`/
+//!    `data_end()` pair (the C++ layer does the same), hence both must be
+//!    nestable -- see `bus_begin()`/`bus_end()` below. The arbiter semaphore
+//!    is a binary (max count 1) semaphore: a nested `take()` would block the
+//!    task forever, which is what used to happen here.
 
 use core::ptr::write_volatile;
 use ili9341::access::Ili9341Access;
 use ili9341::ili9341_cmds::{
-    FAKE_DELAY_COMMAND, ILI9341_MADCTL, ILI9341_MADCTL_BGR, ILI9341_MADCTL_MV, ILI9341_MADCTL_MX,
-    ILI9341_MADCTL_MY, ST7735_CASET, ST7735_RAMWR, ST7735_RASET,
+    FAKE_DELAY_COMMAND, ILI9341_MADCTL, ILI9341_MADCTL_BGR, ILI9341_MADCTL_MV,
+    ILI9341_MADCTL_MX, ILI9341_MADCTL_MY, ST7735_CASET, ST7735_RAMWR, ST7735_RASET,
 };
 use ili9341::ili9341_init_sequence::{DSO_RESET, DSO_WAKEUP};
 use rust_esprit::{Pin, delay_ms};
@@ -49,18 +68,23 @@ pub struct Ili8BitAccess {
     wr: FastPin,
     rd: FastPin,
     reset: FastPin,
-    port_b_out: *mut u32,
+    /// Port B bit operate register: one store writes the 8 data lines.
+    bop: *mut u32,
+    /// `data_begin()`/`data_end()` nesting depth, see module doc.
+    depth: u32,
 }
 
 impl Ili8BitAccess {
-    pub fn new(cs: Pin, rs: Pin, wr: Pin, rd: Pin, reset: Pin, port_b_out: *mut u32) -> Self {
+    pub fn new(cs: Pin, rs: Pin, wr: Pin, rd: Pin, reset: Pin, port_b: u32) -> Self {
+        let base = rs_gpio_bluepill::port_direction_register(port_b) as usize;
         let mut s = Self {
             cs: FastPin::new(cs),
             rs: FastPin::new(rs),
             wr: FastPin::new(wr),
             rd: FastPin::new(rd),
             reset: FastPin::new(reset),
-            port_b_out,
+            bop: (base + 0x10) as *mut u32,
+            depth: 0,
         };
         s.cs.set_high();
         s.rs.set_high();
@@ -77,7 +101,7 @@ impl Ili8BitAccess {
 
     fn send_init_sequence(&mut self, seq: &[u8]) {
         let mut i = 0;
-        self.data_begin();
+        self.bus_begin();
         while i < seq.len() {
             let cmd = seq[i];
             i += 1;
@@ -104,15 +128,50 @@ impl Ili8BitAccess {
                 }
             }
         }
-        self.data_end();
+        self.bus_end();
     }
 
+    /// Assert the port B arbiter lock and CS.
+    ///
+    /// Nestable on purpose: the generic `Ili9341` layer calls `data_begin()`
+    /// around `flood_words()`, which itself calls `data_begin()`. The arbiter
+    /// semaphore is a binary semaphore, so a second, nested `take()` would
+    /// block this task forever - the lock/CS pair is therefore only touched by
+    /// the outermost caller.
+    #[inline(always)]
+    fn bus_begin(&mut self) {
+        if self.depth == 0 {
+            PortArbiter::begin_lcd();
+            self.cs.set_low();
+        }
+        self.depth += 1;
+    }
+
+    /// Release CS and the arbiter lock, for the outermost caller only.
+    #[inline(always)]
+    fn bus_end(&mut self) {
+        if self.depth == 0 {
+            return;
+        }
+        self.depth -= 1;
+        if self.depth == 0 {
+            self.rs.set_high();
+            self.cs.set_high();
+            PortArbiter::end_lcd();
+        }
+    }
+
+    /// Push one byte on the 8 bit data bus and strobe WR.
+    ///
+    /// The byte and its complement are written in a single store to `BOP` (set
+    /// in bits 7..0, reset in bits 23..16), exactly like the C++ `WR_DATA8()`
+    /// macro. This makes all 8 data lines change at once and leaves the other
+    /// port B pins alone.
     #[inline(always)]
     fn write_bus(&mut self, b: u8) {
-        unsafe {
-            let cur = core::ptr::read_volatile(self.port_b_out);
-            write_volatile(self.port_b_out, (cur & !0xFF) | (b as u32));
-        }
+        let set = b as u32;
+        let clear = (!set & 0xFF) << 16;
+        unsafe { write_volatile(self.bop, set | clear) };
         self.wr.set_low();
         self.wr.set_high();
     }
@@ -136,38 +195,50 @@ impl Ili9341Access for Ili8BitAccess {
     }
 
     fn update_hw_rotation(&mut self, rotation: usize) {
+        // Same table as `ln8bit9341::updateHwRotation()` for a 0x9341 panel,
+        // except for the colour order: the DSO150 panel is wired BGR, so the
+        // controller has to swap R/B for us. The Rust side uses standard RGB565
+        // constants (`ILI_RED = 0xF800` in `dso_display.rs`), whereas the C++
+        // driver encoded the same panel with swapped constants
+        // (`ILI_MK_COLOR(b, g, r)`) and MADCTL_RGB -- both are one swap.
+        // (The C++ driver also probes the chip id to support the 0x7789; this
+        // driver does not, `get_chip_id()` defaults to 0x9341.)
         let madctl = match rotation & 3 {
-            0 => ILI9341_MADCTL_MX | ILI9341_MADCTL_BGR,
-            1 => ILI9341_MADCTL_MV | ILI9341_MADCTL_BGR,
-            2 => ILI9341_MADCTL_MY | ILI9341_MADCTL_BGR,
-            _ => ILI9341_MADCTL_MY | ILI9341_MADCTL_MX | ILI9341_MADCTL_MV | ILI9341_MADCTL_BGR,
-        };
-        self.data_begin();
+            1 => ILI9341_MADCTL_MX | ILI9341_MADCTL_MY | ILI9341_MADCTL_MV,
+            2 => ILI9341_MADCTL_MX,
+            3 => ILI9341_MADCTL_MV,
+            _ => ILI9341_MADCTL_MY,
+        } | ILI9341_MADCTL_BGR;
+        self.bus_begin();
         self.write_cmd(ILI9341_MADCTL);
         self.write_bus(madctl);
-        self.data_end();
+        self.bus_end();
     }
 
+    /// Send CASET/RASET. Self contained (CS asserted) like the C++
+    /// `ln8bit9341::setAddress()`; RAMWR is *not* sent here, `data_begin()`
+    /// does it, exactly like the C++ driver.
     fn set_address(&mut self, x: usize, y: usize, w: usize, h: usize) {
         let x1 = x + w - 1;
         let y1 = y + h - 1;
+        self.bus_begin();
         self.write_cmd(ST7735_CASET);
         self.send_word(x as u16);
         self.send_word(x1 as u16);
         self.write_cmd(ST7735_RASET);
         self.send_word(y as u16);
         self.send_word(y1 as u16);
-        self.write_cmd(ST7735_RAMWR);
+        self.bus_end();
     }
 
     fn data_begin(&mut self) {
-        PortArbiter::begin_lcd();
-        self.cs.set_low();
+        self.bus_begin();
+        // ln8bit9341::dataBegin(): CS active, command, MEMORYWRITE, data.
+        self.write_cmd(ST7735_RAMWR);
     }
 
     fn data_end(&mut self) {
-        self.cs.set_high();
-        PortArbiter::end_lcd();
+        self.bus_end();
     }
 }
 

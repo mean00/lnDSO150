@@ -22,18 +22,14 @@ impl TftCell {
 static RUST_TFT: TftCell = TftCell::new();
 
 pub fn init_rust_tft() {
-    let port_b_out = rs_gpio_bluepill::port_out_register(1);
-    let access = Ili8BitAccess::new(
-        Pin::PC13,
-        Pin::PC14,
-        Pin::PC15,
-        Pin::PA6,
-        Pin::PB9,
-        port_b_out,
-    );
+    // The panel is a 240x320 portrait part, used in landscape => rotation 1
+    // gives the 320x240 logical screen the DSO UI draws on (same as the C++
+    // `ln8bit9341(240, 320, ...)` + `setRotation(1)`).
+    const PORT_B: u32 = 1;
+    let access = Ili8BitAccess::new(Pin::PC13, Pin::PC14, Pin::PC15, Pin::PA6, Pin::PB9, PORT_B);
     let mut tft = Ili9341::new(
-        320,
         240,
+        320,
         alloc::boxed::Box::new(access),
         &crate::fonts::wareeb9::waree_bold9pt7b,
         &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
