@@ -23,7 +23,11 @@
 #include "dso_adc_gain_priv.h"
 #include "dso_control.h"
 
+#ifdef LN_ENABLE_RUST
+extern "C" void rs_dso_control_set_input_gain(int val);
+#else
 extern DSOControl *control;
+#endif
 
 // Compute default gain/attenuation depending on the scale
 // G1a/B is driven by SENSEL3
@@ -71,7 +75,11 @@ bool DSOInputGain::setGainRange(DSOInputGain::InputGainRange range)
 {
     Logger("Setting new GainRange=%d\n", range);
     currentRange = range;
+#ifdef LN_ENABLE_RUST
+    rs_dso_control_set_input_gain(gainMapping[(int)range]);
+#else
     control->setInputGain(gainMapping[(int)range]);
+#endif
     return true;
 }
 /**
