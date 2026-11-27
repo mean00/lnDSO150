@@ -4,7 +4,7 @@ pub struct DSODisplay;
 
 #[inline(always)]
 fn disp() -> DsoDisplayNative<'static, 'static> {
-    DsoDisplayNative::new(unsafe { crate::ili_8bit::rust_tft() })
+    DsoDisplayNative::new(unsafe { crate::dso_tft::rust_tft() })
 }
 
 impl DSODisplay {
@@ -90,6 +90,9 @@ impl DSODisplay {
     pub fn clear_screen() {
         disp().clear_screen();
     }
+    pub fn fill_screen(color: u16) {
+        disp().fill_screen(color);
+    }
 
     pub fn print_string(x: i32, y: i32, text: &str) {
         disp().print_string(x.max(0) as usize, y.max(0) as usize, text);
@@ -120,6 +123,9 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
 
     pub fn clear_screen(&mut self) {
         self.tft.fill_screen(ILI_BLACK);
+    }
+    pub fn fill_screen(&mut self, color: u16) {
+        self.tft.fill_screen(color);
     }
 
     pub fn cleanup(&mut self) {

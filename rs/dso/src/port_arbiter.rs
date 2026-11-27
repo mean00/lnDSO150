@@ -56,7 +56,7 @@ impl PortArbiterState {
         }
     }
 
-    fn init(&mut self, port: i32, _tex: *mut c_void) {
+    fn init(&mut self, port: i32) {
         self.direction_port = rs_gpio_bluepill::port_direction_register(port as u32);
         self.value_port = rs_gpio_bluepill::port_out_register(port as u32);
         self.max_lockout = 0;
@@ -141,8 +141,8 @@ fn arbiter() -> &'static mut PortArbiterState {
 pub struct PortArbiter;
 
 impl PortArbiter {
-    pub fn init(port: i32, tex: *mut c_void) {
-        arbiter().init(port, tex);
+    pub fn init(port: i32) {
+        arbiter().init(port);
     }
 
     pub fn set_input_direction(v: u32, v2: u32) {

@@ -54,7 +54,11 @@ impl MainLoop {
         DSODisplay::draw_stats_background();
         let coupling_txt = unsafe {
             let p = crate::dso_control::rs_dso_control_coupling_text(DSO_COUPLING_AC);
-            if p.is_null() { "" } else { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
+            if p.is_null() {
+                ""
+            } else {
+                core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("")
+            }
         };
         DSODisplay::draw_coupling(coupling_txt, false);
         DSODisplay::draw_trigger(DSOCapture::get_trigger_mode_as_text(), false);
@@ -74,8 +78,8 @@ impl MainLoop {
     }
 
     pub fn run() -> ! {
-        crate::port_arbiter::PortArbiter::init(1, core::ptr::null_mut());
-        crate::ili_8bit::init_rust_tft();
+        crate::port_arbiter::PortArbiter::init(1);
+        crate::dso_tft::init_rust_tft();
         unsafe {
             captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
             displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
@@ -87,7 +91,8 @@ impl MainLoop {
         );
         crate::test_signal::rs_test_signal_set_frequency(1000);
         crate::dso_capture::rs_dso_capture_init(rust_esprit::Pin::PA0 as u32);
-        DSODisplay::clear_screen();
+        //DSODisplay::clear_screen();
+        DSODisplay::fill_screen(0xffu16);
         Self::redraw_everything();
         loop {
             delay_ms(1);
@@ -106,7 +111,11 @@ impl MainLoop {
             if (evt & DSO_EVT_COUPLING) != 0 {
                 let coupling_txt = unsafe {
                     let p = crate::dso_control::rs_dso_control_coupling_text(DSO_COUPLING_AC);
-                    if p.is_null() { "" } else { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
+                    if p.is_null() {
+                        ""
+                    } else {
+                        core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("")
+                    }
                 };
                 DSODisplay::draw_coupling(coupling_txt, false);
                 DSOCapture::set_coupling_mode(true);

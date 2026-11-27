@@ -1,7 +1,7 @@
 //! Rust implementation of `dso_test.cpp` (`DsoTest`).
 
 use crate::dso_display::DsoDisplayNative;
-use crate::ili_8bit::with_rust_tft;
+use crate::dso_tft::with_rust_tft;
 
 pub struct DsoTest;
 

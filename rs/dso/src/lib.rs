@@ -12,6 +12,7 @@ pub mod dso_control;
 pub mod dso_display;
 pub mod dso_gfx;
 pub mod dso_test;
+pub mod dso_tft;
 pub mod fonts;
 pub mod ili_8bit;
 pub mod main_loop;

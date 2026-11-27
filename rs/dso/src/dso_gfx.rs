@@ -6,7 +6,7 @@ pub struct DsoGfx;
 
 #[inline(always)]
 fn gfx() -> DsoGfxNative<'static, 'static> {
-    DsoGfxNative::new(unsafe { crate::ili_8bit::rust_tft() })
+    DsoGfxNative::new(unsafe { crate::dso_tft::rust_tft() })
 }
 
 impl DsoGfx {

@@ -1,7 +1,7 @@
 //! Rust helpers for `dso_menuEngine.cpp` (`MenuEngine`).
 
 use crate::dso_gfx::DsoGfxNative;
-use crate::ili_8bit::with_rust_tft;
+use crate::dso_tft::with_rust_tft;
 
 const ILI_BLACK: u16 = 0x0000;
 const ILI_BLUE: u16 = 0x001F;

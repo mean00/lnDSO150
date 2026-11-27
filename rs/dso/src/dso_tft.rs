@@ -1,0 +1,55 @@
+//! DSO150-specific `Ili9341` instance using `Ili8BitAccess` on Port B/C/A.
+
+use ili9341::ili9341::Ili9341;
+use rust_esprit::Pin;
+
+use crate::ili_8bit::Ili8BitAccess;
+
+struct TftCell(core::cell::UnsafeCell<Option<alloc::boxed::Box<Ili9341<'static>>>>);
+unsafe impl Sync for TftCell {}
+
+impl TftCell {
+    const fn new() -> Self {
+        Self(core::cell::UnsafeCell::new(None))
+    }
+
+    #[inline(always)]
+    fn get_mut(&self) -> &mut Option<alloc::boxed::Box<Ili9341<'static>>> {
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+static RUST_TFT: TftCell = TftCell::new();
+
+pub fn init_rust_tft() {
+    let port_b_out = rs_gpio_bluepill::port_out_register(1);
+    let access = Ili8BitAccess::new(
+        Pin::PC13,
+        Pin::PC14,
+        Pin::PC15,
+        Pin::PA6,
+        Pin::PB9,
+        port_b_out,
+    );
+    let mut tft = Ili9341::new(
+        320,
+        240,
+        alloc::boxed::Box::new(access),
+        &crate::fonts::wareeb9::waree_bold9pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+    );
+    tft.set_rotation(1);
+    *RUST_TFT.get_mut() = Some(tft);
+}
+
+pub fn with_rust_tft<R>(f: impl FnOnce(&mut Ili9341<'static>) -> R) -> Option<R> {
+    RUST_TFT.get_mut().as_deref_mut().map(f)
+}
+
+/// # Safety
+/// Must be called after `init_rust_tft()`.
+#[inline(always)]
+pub unsafe fn rust_tft() -> &'static mut Ili9341<'static> {
+    unsafe { RUST_TFT.get_mut().as_deref_mut().unwrap_unchecked() }
+}

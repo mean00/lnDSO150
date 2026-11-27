@@ -71,7 +71,7 @@ impl UiFunctions {
             ArmingMode::Multi => "Multi",
             ArmingMode::Invalid => "???",
         };
-        crate::ili_8bit::with_rust_tft(|tft| {
+        crate::dso_tft::with_rust_tft(|tft| {
             crate::dso_display::DsoDisplayNative::new(tft).draw_arming(txt, on);
         });
     }
