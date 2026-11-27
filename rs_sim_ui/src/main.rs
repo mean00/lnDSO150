@@ -1,15 +1,16 @@
 //! PC UI simulator for lnDSO150 reusing the firmware `dso` UI/display modules.
 //!
-//! Keyboard mapping:
-//! - Left / Right : Rotary encoder (-1 / +1)
-//! - Space        : Rotary encoder press (Run/Stop or Single re-arm)
-//! - 1            : Voltage button (V/div <-> Offset)
-//! - 2            : Time button (Timebase)
-//! - 3            : Trigger button (Trigger mode <-> Trigger level)
-//! - 4            : OK button (Single / Multi arming)
-//! - 5 or C       : Toggle Coupling (AC / DC / GND)
-//! - A            : Long-press Voltage (Auto Setup)
-//! - Escape       : Quit
+//! Keyboard & mouse mapping:
+//! - Left / Right       : Rotary encoder (-1 / +1)
+//! - Space              : Rotary encoder press (Run/Stop or Single re-arm)
+//! - 1 / KP1 / F1       : Voltage button (V/div <-> Offset)
+//! - 2 / KP2 / F2       : Time button (Timebase)
+//! - 3 / KP3 / F3       : Trigger button (Trigger mode <-> Trigger level)
+//! - 4 / KP4 / F4       : OK button (Single / Multi arming)
+//! - 5 / KP5 / F5 / C   : Toggle Coupling (AC / DC / GND)
+//! - Mouse left-click   : Click any bottom-bar button directly
+//! - A                  : Long-press Voltage (Auto Setup)
+//! - Escape             : Quit
 
 use macroquad::prelude::*;
 
@@ -52,19 +53,31 @@ fn poll_pc_keys() -> (bool, bool) {
         DsoControl::push_button_event(DsoButton::Rotary, EVENT_SHORT_PRESS);
         ui_event = true;
     }
-    if is_key_pressed(KeyCode::Key1) {
+    if is_key_pressed(KeyCode::Key1)
+        || is_key_pressed(KeyCode::Kp1)
+        || is_key_pressed(KeyCode::F1)
+    {
         DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
         ui_event = true;
     }
-    if is_key_pressed(KeyCode::Key2) {
+    if is_key_pressed(KeyCode::Key2)
+        || is_key_pressed(KeyCode::Kp2)
+        || is_key_pressed(KeyCode::F2)
+    {
         DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
         ui_event = true;
     }
-    if is_key_pressed(KeyCode::Key3) {
+    if is_key_pressed(KeyCode::Key3)
+        || is_key_pressed(KeyCode::Kp3)
+        || is_key_pressed(KeyCode::F3)
+    {
         DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
         ui_event = true;
     }
-    if is_key_pressed(KeyCode::Key4) {
+    if is_key_pressed(KeyCode::Key4)
+        || is_key_pressed(KeyCode::Kp4)
+        || is_key_pressed(KeyCode::F4)
+    {
         DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
         ui_event = true;
     }
@@ -72,9 +85,71 @@ fn poll_pc_keys() -> (bool, bool) {
         DsoControl::push_button_event(DsoButton::Voltage, EVENT_LONG_PRESS);
         ui_event = true;
     }
-    if is_key_pressed(KeyCode::Key5) || is_key_pressed(KeyCode::C) {
+    if is_key_pressed(KeyCode::Key5)
+        || is_key_pressed(KeyCode::Kp5)
+        || is_key_pressed(KeyCode::F5)
+        || is_key_pressed(KeyCode::C)
+    {
         DsoControl::toggle_coupling();
         coupling_changed = true;
+    }
+
+    // Also handle layout-independent character input (e.g. shifted/unshifted '1'..'5' or AZERTY top row)
+    while let Some(ch) = get_char_pressed() {
+        match ch {
+            '1' | '&' => {
+                DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
+                ui_event = true;
+            }
+            '2' | 'é' => {
+                DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
+                ui_event = true;
+            }
+            '3' | '"' => {
+                DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
+                ui_event = true;
+            }
+            '4' | '\'' => {
+                DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
+                ui_event = true;
+            }
+            '5' | '(' => {
+                DsoControl::toggle_coupling();
+                coupling_changed = true;
+            }
+            _ => {}
+        }
+    }
+
+    // Mouse click on bottom-bar buttons (y = 220..240 in 320x240 logical coords, scaled 2x)
+    if is_mouse_button_pressed(MouseButton::Left) {
+        let (mx, my) = mouse_position();
+        let lx = (mx / 2.0) as usize;
+        let ly = (my / 2.0) as usize;
+        if ly >= 220 && ly < LCD_H && lx < LCD_W {
+            match lx / 68 {
+                0 => {
+                    DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
+                    ui_event = true;
+                }
+                1 => {
+                    DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
+                    ui_event = true;
+                }
+                2 => {
+                    DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
+                    ui_event = true;
+                }
+                3 => {
+                    DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
+                    ui_event = true;
+                }
+                _ => {
+                    DsoControl::toggle_coupling();
+                    coupling_changed = true;
+                }
+            }
+        }
     }
 
     (ui_event, coupling_changed)
