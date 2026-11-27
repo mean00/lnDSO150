@@ -7,3 +7,4 @@ edition = "2024"
 macroquad = "0.4.14"
 ili9341 = { path = "../externals/simplerILI9341/rust/ili9341", features = ["sim", "hs"] }
 simpler_gfx = { git = "https://github.com/mean00/simpler_gfx.git" }
+rust_esprit = { path = "rust_esprit_sim" }
