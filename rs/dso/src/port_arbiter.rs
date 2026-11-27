@@ -1,6 +1,11 @@
 //! Full Rust implementation of `DSO_portArbitrer` (Port B: LCD vs key inputs).
+//!
+//! Port B (`PB0..PB7`) is shared between the 8-bit parallel LCD data bus and
+//! the push-button inputs (`PB3..PB7`, active low through series resistors).
+//! `PortArbiter` serializes access via a static FreeRTOS `BinarySemaphore` so
+//! key polling only reconfigures Port B while LCD `CS` is inactive (high), and
+//! restores the exact LCD GPIO configuration before releasing the lock.
 
-use core::ffi::c_void;
 use core::ptr::{read_volatile, write_volatile};
 use rs_rtos::sync::{BinarySemaphore, BinarySemaphoreStorage};
 use rust_esprit::time_us;
@@ -12,10 +17,12 @@ unsafe extern "C" {
 static ARBITER_SEM_STORAGE: BinarySemaphoreStorage = BinarySemaphoreStorage::new();
 static ARBITER_SEM: BinarySemaphore = BinarySemaphore::new_static(&ARBITER_SEM_STORAGE, true);
 
+#[inline(always)]
 fn lock() {
     ARBITER_SEM.take();
 }
 
+#[inline(always)]
 fn unlock() {
     ARBITER_SEM.give();
 }
@@ -23,7 +30,19 @@ fn unlock() {
 #[inline(always)]
 fn wait_a_bit() {
     unsafe {
-        core::arch::asm!("nop", "nop", "nop", options(nomem, nostack));
+        core::arch::asm!("nop", "nop", "nop", options(nomem, nostack, preserves_flags));
+    }
+}
+
+/// Let the ~40 kOhm internal pull-ups charge the multiplexed LCD data lines
+/// (`PB3..PB7`) cleanly past V_IH when switching from driven-low LCD output to
+/// `InputPullup` (~1.3 us at 96 MHz, called once per 10 ms button scan).
+#[inline(never)]
+fn wait_input_settle() {
+    for _ in 0..128 {
+        unsafe {
+            core::arch::asm!("nop", options(nomem, nostack, preserves_flags));
+        }
     }
 }
 
@@ -60,6 +79,7 @@ impl PortArbiterState {
         self.direction_port = rs_gpio_bluepill::port_direction_register(port as u32);
         self.value_port = rs_gpio_bluepill::port_out_register(port as u32);
         self.max_lockout = 0;
+        // Configure PB0..PB7 (CTL0) as 50 MHz push-pull outputs for the LCD 8-bit data bus.
         unsafe {
             write_volatile(self.direction_port, 0x3333_3333);
         }
@@ -72,6 +92,22 @@ impl PortArbiterState {
 
     fn set_input_value(&mut self, v: u32) {
         self.input_value = v;
+    }
+
+    fn current_direction(&self, offset: usize) -> u32 {
+        unsafe { read_volatile(self.direction_port.add(offset)) }
+    }
+
+    fn current_value(&self) -> u32 {
+        unsafe { read_volatile(self.value_port) }
+    }
+
+    fn set_direction(&self, offset: usize, val: u32) {
+        unsafe { write_volatile(self.direction_port.add(offset), val) }
+    }
+
+    fn set_value(&self, val: u32) {
+        unsafe { write_volatile(self.value_port, val) }
     }
 
     fn read_gpio(&self) -> (u32, u32, u32) {
@@ -96,16 +132,22 @@ impl PortArbiterState {
         lock();
         wait_a_bit();
         (self.old_direction, self.old_direction2, self.old_input) = self.read_gpio();
-        self.write_gpio(
-            self.input_direction,
-            self.input_direction2,
-            self.input_value,
-        );
-        wait_a_bit();
+        // Keep current upper Port B configuration/output bits (PB9 LCD reset,
+        // PB12 test-signal amplitude, PB14/PB15 rotary pull-ups) untouched while
+        // applying the memorized input pull-ups on PB0..PB8.
+        let in_dir1 = (self.old_direction2 & 0xFFFF_FFF0) | (self.input_direction2 & 0x0000_000F);
+        let in_val = (self.old_input & 0xFE00) | (self.input_value & 0x01FF);
+        self.write_gpio(self.input_direction, in_dir1, in_val);
+        wait_input_settle();
     }
 
     fn end_input(&mut self) {
-        self.write_gpio(self.old_direction, self.old_direction2, self.old_input);
+        // Restore PB0..PB8 LCD state while leaving PB9..PB15 untouched.
+        let cur_dir1_upper = self.current_direction(1) & 0xFFFF_FFF0;
+        let out_dir1 = cur_dir1_upper | (self.old_direction2 & 0x0000_000F);
+        let cur_val_upper = self.current_value() & 0xFE00;
+        let out_val = cur_val_upper | (self.old_input & 0x01FF);
+        self.write_gpio(self.old_direction, out_dir1, out_val);
         wait_a_bit();
         unlock();
     }
@@ -151,6 +193,22 @@ impl PortArbiter {
 
     pub fn set_input_value(v: u32) {
         arbiter().set_input_value(v);
+    }
+
+    pub fn current_direction(offset: usize) -> u32 {
+        arbiter().current_direction(offset)
+    }
+
+    pub fn current_value() -> u32 {
+        arbiter().current_value()
+    }
+
+    pub fn set_direction(offset: usize, val: u32) {
+        arbiter().set_direction(offset, val);
+    }
+
+    pub fn set_value(val: u32) {
+        arbiter().set_value(val);
     }
 
     pub fn begin_input() {

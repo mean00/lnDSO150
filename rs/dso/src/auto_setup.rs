@@ -1,16 +1,18 @@
 //! Safe Rust implementation of autoSetup.
 
-use rust_esprit::{BinarySemaphore, OnceLock};
+use rs_rtos::sync::{BinarySemaphore, BinarySemaphoreStorage};
 
 use crate::dso_capture::{
     DSOCapture, NB_CAPTURE_VOLTAGE, TimeBase, TriggerMode, VoltageRange, set_voltage_offset,
 };
 use crate::dso_display::DSODisplay;
 
-static AUTO_SEM: OnceLock<BinarySemaphore> = OnceLock::new();
+static AUTO_SEM_STORAGE: BinarySemaphoreStorage = BinarySemaphoreStorage::new();
+static AUTO_SEM: BinarySemaphore = BinarySemaphore::new_static(&AUTO_SEM_STORAGE, false);
 
+#[inline(always)]
 fn sem() -> &'static BinarySemaphore {
-    AUTO_SEM.get_or_init(BinarySemaphore::new)
+    &AUTO_SEM
 }
 
 fn auto_setup_voltage() -> bool {

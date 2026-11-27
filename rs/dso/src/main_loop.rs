@@ -1,17 +1,18 @@
-//! Rust implementation of `dso_mainLoop.cpp` (`MainLoop`).
+//! Full Rust implementation of `main.cpp::setup()` + `dso_mainLoop.cpp` (`MainLoop`).
 
-use core::ffi::c_void;
-use rust_esprit::delay_ms;
+use rust_esprit::{EventGroup, Pin, delay_ms};
 
-use crate::dso_capture::DSOCapture;
+use crate::dso_capture::{DSOCapture, TimeBase, TriggerMode, VoltageRange};
+use crate::dso_control::{DsoControl, DsoCoupling, DsoEvent};
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
+use crate::port_arbiter::PortArbiter;
 use crate::show_capture::ShowCapture;
+use crate::test_signal::TestSignal;
+use crate::ui_functions::UiFunctions;
 
 static mut CAPTURE_BUF_STORAGE: [f32; 240] = [0.0; 240];
 static mut DISPLAY_BUF_STORAGE: [u8; 240] = [0; 240];
-
-use rust_esprit::EventGroup;
 
 static mut RUST_EVT_GROUP: Option<EventGroup> = None;
 
@@ -38,12 +39,6 @@ const DSO_EVT_COUPLING: u32 = 1 << 2;
 #[cfg(feature = "usb")]
 const DSO_EVT_USB: u32 = 1 << 3;
 
-const DSO_EVENT_COUPLING: i32 = 0;
-const DSO_EVENT_CONTROL: i32 = 1;
-const DSO_COUPLING_AC: i32 = 0;
-
-// External C++ event/control globals no longer needed; EventGroup & coupling use Rust directly.
-
 pub struct MainLoop;
 
 impl MainLoop {
@@ -52,22 +47,22 @@ impl MainLoop {
         DsoGfx::set_small_font();
         DSODisplay::draw_grid();
         DSODisplay::draw_stats_background();
-        let coupling_txt = unsafe {
-            let p = crate::dso_control::rs_dso_control_coupling_text(DSO_COUPLING_AC);
-            if p.is_null() {
-                ""
-            } else {
-                core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("")
-            }
-        };
-        DSODisplay::draw_coupling(coupling_txt, false);
+        DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
         DSODisplay::draw_trigger(DSOCapture::get_trigger_mode_as_text(), false);
+    }
+
+    pub fn on_control_event(evt: DsoEvent) {
+        let flag = match evt {
+            DsoEvent::Coupling => DSO_EVT_COUPLING,
+            DsoEvent::Control => DSO_EVT_UI,
+        };
+        get_evt_group().set_events(flag);
     }
 
     pub fn control_cb(evt: i32) {
         let flag = match evt {
-            DSO_EVENT_COUPLING => DSO_EVT_COUPLING,
-            DSO_EVENT_CONTROL => DSO_EVT_UI,
+            0 => DSO_EVT_UI,
+            1 => DSO_EVT_COUPLING,
             _ => return,
         };
         get_evt_group().set_events(flag);
@@ -78,22 +73,39 @@ impl MainLoop {
     }
 
     pub fn run() -> ! {
-        crate::port_arbiter::PortArbiter::init(1);
+        // 1. Initialize Port B arbiter & LCD first (matching C++ `setup()`)
+        PortArbiter::init(1);
         crate::dso_tft::init_rust_tft();
+        DSODisplay::clear_screen();
+
         unsafe {
             captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
             displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
         }
         let evt_grp = get_evt_group();
-        crate::test_signal::rs_test_signal_init(
-            rust_esprit::Pin::PB13 as u32,
-            rust_esprit::Pin::PA8 as u32,
-        );
-        crate::test_signal::rs_test_signal_set_frequency(1000);
-        crate::dso_capture::rs_dso_capture_init(rust_esprit::Pin::PA0 as u32);
-        //DSODisplay::clear_screen();
-        DSODisplay::fill_screen(0xffu16);
+
+        // 2. Initialize Test Signal (`PIN_TEST_SIGNAL = PA7`, `PIN_TEST_SIGNAL_AMP = PB12`)
+        TestSignal::init(Pin::PA7 as u32, Pin::PB12 as u32);
+        TestSignal::set_frequency(1000);
+
+        // 3. Initialize DsoControl after LCD & TestSignal so PortArbiter records exact Port B state
+        DsoControl::init(Some(Self::on_control_event));
+        DsoControl::setup();
+
+        // 4. Initialize ADC0 capture on `PA0` and default settings (`mainLoop()`)
+        crate::dso_capture::rs_dso_capture_init(Pin::PA0 as u32);
+        DSOCapture::init_default_gain_multipliers();
+        DSOCapture::set_voltage_range(VoltageRange::V1);
+        DSOCapture::set_time_base(TimeBase::Ms1);
+        DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
+        DSOCapture::set_trigger_mode(TriggerMode::Run);
+        DSOCapture::set_trigger_voltage(1.0);
+
         Self::redraw_everything();
+        UiFunctions::init_ui_event();
+        DSOCapture::set_cb(Some(rs_capture_cb));
+        DSOCapture::start_capture(240);
+
         loop {
             delay_ms(1);
             let evt = evt_grp.wait_events(0xff, 100);
@@ -103,22 +115,14 @@ impl MainLoop {
             }
 
             if (evt & DSO_EVT_UI) != 0 {
-                crate::setting_menu::rs_menu_management(core::ptr::null_mut());
+                UiFunctions::process_ui_event();
             }
             if (evt & DSO_EVT_CAPTURE) != 0 {
                 ShowCapture::show_capture();
             }
             if (evt & DSO_EVT_COUPLING) != 0 {
-                let coupling_txt = unsafe {
-                    let p = crate::dso_control::rs_dso_control_coupling_text(DSO_COUPLING_AC);
-                    if p.is_null() {
-                        ""
-                    } else {
-                        core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("")
-                    }
-                };
-                DSODisplay::draw_coupling(coupling_txt, false);
-                DSOCapture::set_coupling_mode(true);
+                DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
+                DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
             }
             ShowCapture::show_trigger_state();
         }

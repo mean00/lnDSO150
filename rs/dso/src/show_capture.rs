@@ -35,7 +35,7 @@ impl ShowCapture {
                 let d = (200 - ((*src + offset) * gain2) as i32).clamp(0, 398);
                 *dst = (d >> 1) as u8;
             }
-            DSODisplay::draw_wave_form(nb, disp.as_ptr());
+            DSODisplay::draw_wave_form(&disp[..n]);
         }
         DSODisplay::draw_min_max(v_min, v_max);
     }

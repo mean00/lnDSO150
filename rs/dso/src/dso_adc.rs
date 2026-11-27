@@ -148,7 +148,7 @@ impl RsDsoAdc {
         }
 
         let self_ptr = (self as *mut Self).cast::<c_void>();
-        self.dma.attach_callback(dma_trigger_done_cb, self_ptr);
+        self.dma.attach_callback(dma_done_cb, self_ptr);
         self.dma.begin_rx_transfer(
             ADC0_BASE + ADC_RDATA_OFFSET,
             output as u32,

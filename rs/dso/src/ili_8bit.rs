@@ -232,9 +232,14 @@ impl Ili9341Access for Ili8BitAccess {
     }
 
     fn data_begin(&mut self) {
+        let first = self.depth == 0;
         self.bus_begin();
-        // ln8bit9341::dataBegin(): CS active, command, MEMORYWRITE, data.
-        self.write_cmd(ST7735_RAMWR);
+        if first {
+            // ln8bit9341::dataBegin(): issue MEMORYWRITE (0x2C) only on the
+            // outermost begin so nested flood_words() calls do not reset the
+            // ILI9341 GRAM write cursor back to (x0, y0).
+            self.write_cmd(ST7735_RAMWR);
+        }
     }
 
     fn data_end(&mut self) {
