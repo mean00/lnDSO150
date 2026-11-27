@@ -8,13 +8,6 @@ fn disp() -> DsoDisplayNative<'static, 'static> {
 }
 
 impl DSODisplay {
-    fn cstr_to_str<'a>(p: *const u8) -> &'a str {
-        if p.is_null() {
-            return "";
-        }
-        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
-    }
-
     pub fn draw_auto_setup() {
         disp().draw_auto_setup();
     }

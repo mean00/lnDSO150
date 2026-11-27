@@ -7,6 +7,7 @@ edition = "2024"
 
 [features]
 std = []
+usb = []
 
 [dependencies]
 cty = "0.2.2"

@@ -208,6 +208,7 @@ impl RsDsoAdc {
     }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn dma_done_cb(half: bool, cookie: *mut c_void) {
     if cookie.is_null() {
         return;

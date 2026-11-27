@@ -172,9 +172,6 @@ unsafe extern "C" {
     #[link_name = "_ZN10DSOCapture17_couplingModeIsACE"]
     static mut cpp_coupling_mode_is_ac: i32;
 
-    #[link_name = "_ZN10DSOCapture20getTriggerModeAsTextEv"]
-    fn cpp_get_trigger_mode_as_text() -> *const u8;
-
     #[link_name = "_ZN10DSOCapture15getVoltageRangeEv"]
     fn cpp_get_voltage_range() -> VoltageRange;
 
