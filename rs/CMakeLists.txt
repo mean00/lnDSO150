@@ -1,2 +1,11 @@
 include(rnCmake)
-RUST_ADD( dso_wrapper ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml "")
+set(DSO_RUST_FEATURES "")
+if(SIMPLER_ILI9341_2BPP_SUPPORT)
+  list(APPEND DSO_RUST_FEATURES "font_2bpp")
+endif()
+
+if(DSO_RUST_FEATURES)
+  RUST_ADD(dso_wrapper ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml ${DSO_RUST_FEATURES})
+else()
+  RUST_ADD(dso_wrapper ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml)
+endif()

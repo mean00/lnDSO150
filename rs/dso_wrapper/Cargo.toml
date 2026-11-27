@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
+font_2bpp = ["dso/font_2bpp"]
 
 [dependencies]
 dso = { path="../dso"}

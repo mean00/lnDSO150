@@ -3,6 +3,10 @@ name = "rs_sim_ui"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["font_2bpp"]
+font_2bpp = []
+
 [dependencies]
 macroquad = "0.4.14"
 ili9341 = { path = "../externals/simplerILI9341/rust/ili9341", features = ["sim", "hs"] }

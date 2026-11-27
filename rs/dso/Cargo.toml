@@ -8,6 +8,7 @@ edition = "2024"
 [features]
 std = []
 usb = []
+font_2bpp = []
 
 [dependencies]
 cty = "0.2.2"

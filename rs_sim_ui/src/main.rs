@@ -2,14 +2,13 @@
 //!
 //! Keyboard & mouse mapping:
 //! - Left / Right       : Rotary encoder (-1 / +1)
-//! - Space              : Rotary encoder press (Run/Stop or Single re-arm)
-//! - 1 / KP1 / F1       : Voltage button (V/div <-> Offset)
+//! - Space              : Rotary encoder press (short: Run/Stop, hold >=0.7s: Menu)
+//! - 1 / KP1 / F1       : Voltage button (short: V/div <-> Offset, hold >=0.7s: Auto Setup)
 //! - 2 / KP2 / F2       : Time button (Timebase)
 //! - 3 / KP3 / F3       : Trigger button (Trigger mode <-> Trigger level)
 //! - 4 / KP4 / F4       : OK button (Single / Multi arming)
 //! - 5 / KP5 / F5 / C   : Toggle Coupling (AC / DC / GND)
-//! - Mouse left-click   : Click any bottom-bar button directly
-//! - A                  : Long-press Voltage (Auto Setup)
+//! - Mouse left-click   : Click or hold any bottom-bar button directly
 //! - Escape             : Quit
 
 use macroquad::prelude::*;
@@ -23,6 +22,7 @@ pub mod dso_gfx;
 pub mod dso_tft;
 pub mod fonts;
 pub mod main_loop;
+pub mod menu_engine;
 pub mod setting_menu;
 pub mod show_capture;
 pub mod ui_functions;
@@ -34,125 +34,161 @@ use crate::dso_control::{
 use crate::dso_display::DSODisplay;
 use crate::dso_tft::{LCD_H, LCD_W, copy_fb_rgba, init_sim_tft};
 use crate::main_loop::MainLoop;
+use crate::setting_menu::SettingMenu;
 use crate::show_capture::ShowCapture;
 use crate::ui_functions::UiFunctions;
 
-fn poll_pc_keys() -> (bool, bool) {
-    let mut ui_event = false;
-    let mut coupling_changed = false;
+const LONG_PRESS_SECS: f64 = 0.7;
 
-    if is_key_pressed(KeyCode::Left) {
-        DsoControl::push_rotary(-1);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Right) {
-        DsoControl::push_rotary(1);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Space) {
-        DsoControl::push_button_event(DsoButton::Rotary, EVENT_SHORT_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Key1)
-        || is_key_pressed(KeyCode::Kp1)
-        || is_key_pressed(KeyCode::F1)
-    {
-        DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Key2)
-        || is_key_pressed(KeyCode::Kp2)
-        || is_key_pressed(KeyCode::F2)
-    {
-        DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Key3)
-        || is_key_pressed(KeyCode::Kp3)
-        || is_key_pressed(KeyCode::F3)
-    {
-        DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Key4)
-        || is_key_pressed(KeyCode::Kp4)
-        || is_key_pressed(KeyCode::F4)
-    {
-        DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::A) {
-        DsoControl::push_button_event(DsoButton::Voltage, EVENT_LONG_PRESS);
-        ui_event = true;
-    }
-    if is_key_pressed(KeyCode::Key5)
-        || is_key_pressed(KeyCode::Kp5)
-        || is_key_pressed(KeyCode::F5)
-        || is_key_pressed(KeyCode::C)
-    {
-        DsoControl::toggle_coupling();
-        coupling_changed = true;
-    }
+#[derive(Clone, Copy)]
+struct SimButtonState {
+    button: DsoButton,
+    was_down: bool,
+    press_time: f64,
+    long_fired: bool,
+}
 
-    // Also handle layout-independent character input (e.g. shifted/unshifted '1'..'5' or AZERTY top row)
-    while let Some(ch) = get_char_pressed() {
-        match ch {
-            '1' | '&' => {
-                DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
-                ui_event = true;
-            }
-            '2' | 'é' => {
-                DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
-                ui_event = true;
-            }
-            '3' | '"' => {
-                DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
-                ui_event = true;
-            }
-            '4' | '\'' => {
-                DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
-                ui_event = true;
-            }
-            '5' | '(' => {
-                DsoControl::toggle_coupling();
-                coupling_changed = true;
-            }
-            _ => {}
+impl SimButtonState {
+    const fn new(button: DsoButton) -> Self {
+        Self {
+            button,
+            was_down: false,
+            press_time: 0.0,
+            long_fired: false,
         }
     }
 
-    // Mouse click on bottom-bar buttons (y = 220..240 in 320x240 logical coords, scaled 2x)
-    if is_mouse_button_pressed(MouseButton::Left) {
-        let (mx, my) = mouse_position();
-        let lx = (mx / 2.0) as usize;
-        let ly = (my / 2.0) as usize;
-        if ly >= 220 && ly < LCD_H && lx < LCD_W {
-            match lx / 68 {
-                0 => {
+    fn update(&mut self, is_down: bool, now: f64) -> bool {
+        let mut emitted = false;
+        if is_down && !self.was_down {
+            self.press_time = now;
+            self.long_fired = false;
+        } else if is_down && !self.long_fired && (now - self.press_time) >= LONG_PRESS_SECS {
+            self.long_fired = true;
+            DsoControl::push_button_event(self.button, EVENT_LONG_PRESS);
+            emitted = true;
+        } else if !is_down && self.was_down && !self.long_fired {
+            DsoControl::push_button_event(self.button, EVENT_SHORT_PRESS);
+            emitted = true;
+        }
+        self.was_down = is_down;
+        emitted
+    }
+}
+
+struct SimInputTracker {
+    rotary: SimButtonState,
+    voltage: SimButtonState,
+    time: SimButtonState,
+    trigger: SimButtonState,
+    ok: SimButtonState,
+}
+
+impl SimInputTracker {
+    const fn new() -> Self {
+        Self {
+            rotary: SimButtonState::new(DsoButton::Rotary),
+            voltage: SimButtonState::new(DsoButton::Voltage),
+            time: SimButtonState::new(DsoButton::Time),
+            trigger: SimButtonState::new(DsoButton::Trigger),
+            ok: SimButtonState::new(DsoButton::Ok),
+        }
+    }
+
+    fn poll(&mut self) -> (bool, bool) {
+        let now = get_time();
+        let mut ui_event = false;
+        let mut coupling_changed = false;
+
+        if is_key_pressed(KeyCode::Left) {
+            DsoControl::push_rotary(-1);
+            ui_event = true;
+        }
+        if is_key_pressed(KeyCode::Right) {
+            DsoControl::push_rotary(1);
+            ui_event = true;
+        }
+
+        let mouse_col = if is_mouse_button_down(MouseButton::Left) {
+            let (mx, my) = mouse_position();
+            let lx = (mx / 2.0) as usize;
+            let ly = (my / 2.0) as usize;
+            if ly >= 219 && ly < LCD_H && lx < LCD_W {
+                Some(lx / 64)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let rotary_down = is_key_down(KeyCode::Space);
+        let volt_down = is_key_down(KeyCode::Key1)
+            || is_key_down(KeyCode::Kp1)
+            || is_key_down(KeyCode::F1)
+            || mouse_col == Some(0);
+        let time_down = is_key_down(KeyCode::Key2)
+            || is_key_down(KeyCode::Kp2)
+            || is_key_down(KeyCode::F2)
+            || mouse_col == Some(1);
+        let trig_down = is_key_down(KeyCode::Key3)
+            || is_key_down(KeyCode::Kp3)
+            || is_key_down(KeyCode::F3)
+            || mouse_col == Some(2);
+        let ok_down = is_key_down(KeyCode::Key4)
+            || is_key_down(KeyCode::Kp4)
+            || is_key_down(KeyCode::F4)
+            || mouse_col == Some(3);
+
+        ui_event |= self.rotary.update(rotary_down, now);
+        ui_event |= self.voltage.update(volt_down, now);
+        ui_event |= self.time.update(time_down, now);
+        ui_event |= self.trigger.update(trig_down, now);
+        ui_event |= self.ok.update(ok_down, now);
+
+        if is_key_pressed(KeyCode::A) {
+            DsoControl::push_button_event(DsoButton::Voltage, EVENT_LONG_PRESS);
+            ui_event = true;
+        }
+        if is_key_pressed(KeyCode::Key5)
+            || is_key_pressed(KeyCode::Kp5)
+            || is_key_pressed(KeyCode::F5)
+            || is_key_pressed(KeyCode::C)
+            || (is_mouse_button_pressed(MouseButton::Left) && mouse_col == Some(4))
+        {
+            DsoControl::toggle_coupling();
+            coupling_changed = true;
+        }
+
+        // Fallback for AZERTY top-row unshifted characters (&, é, ", ', () when KeyCode::KeyN isn't mapped
+        while let Some(ch) = get_char_pressed() {
+            match ch {
+                '&' => {
                     DsoControl::push_button_event(DsoButton::Voltage, EVENT_SHORT_PRESS);
                     ui_event = true;
                 }
-                1 => {
+                'é' => {
                     DsoControl::push_button_event(DsoButton::Time, EVENT_SHORT_PRESS);
                     ui_event = true;
                 }
-                2 => {
+                '"' => {
                     DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
                     ui_event = true;
                 }
-                3 => {
+                '\'' => {
                     DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
                     ui_event = true;
                 }
-                _ => {
+                '(' => {
                     DsoControl::toggle_coupling();
                     coupling_changed = true;
                 }
+                _ => {}
             }
         }
-    }
 
-    (ui_event, coupling_changed)
+        (ui_event, coupling_changed)
+    }
 }
 
 fn window_conf() -> Conf {
@@ -184,26 +220,42 @@ async fn main() {
     tex.set_filter(FilterMode::Nearest);
 
     let mut phase = 0.0f32;
+    let mut input = SimInputTracker::new();
     loop {
         if is_key_pressed(KeyCode::Escape) {
             break;
         }
 
-        let (ui_event, coupling_changed) = poll_pc_keys();
-        if ui_event {
-            UiFunctions::process_ui_event();
-        }
-        if coupling_changed {
-            DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
-            DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
-        }
+        let (ui_event, coupling_changed) = input.poll();
+        if SettingMenu::is_active() {
+            if ui_event {
+                SettingMenu::process_events();
+            }
+        } else {
+            if ui_event {
+                UiFunctions::process_ui_event();
+                if SettingMenu::is_active() {
+                    // `UiFunctions::process_ui_event` calls `MainLoop::redraw_everything`
+                    // right after `SettingMenu::run()` returns; redraw the active menu on top.
+                    SettingMenu::draw_active();
+                }
+            }
+            if !SettingMenu::is_active() {
+                if coupling_changed {
+                    DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
+                    DSOCapture::set_coupling_mode(
+                        DsoControl::get_coupling_state() == DsoCoupling::Ac,
+                    );
+                }
 
-        if DSOCapture::state() == CaptureState::Running {
-            phase += 0.12;
-            DSOCapture::generate_sim_wave(phase);
-            ShowCapture::show_capture();
+                if DSOCapture::state() == CaptureState::Running {
+                    phase += 0.12;
+                    DSOCapture::generate_sim_wave(phase);
+                    ShowCapture::show_capture();
+                }
+                ShowCapture::show_trigger_state();
+            }
         }
-        ShowCapture::show_trigger_state();
 
         copy_fb_rgba(&mut rgba);
         tex.update_from_bytes(LCD_W as u32, LCD_H as u32, &rgba);

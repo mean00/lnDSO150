@@ -1,9 +1,9 @@
-//! Native Rust `DSODisplay` on top of `ili9341::Ili9341`, matching `src/dso_display.cpp`.
+//! Native Rust `DSODisplay` on top of `ili9341::Ili9341`.
 //!
-//! Screen layout (320 x 240 landscape):
+//! Modern low-complexity dark-mode layout (320 x 240 landscape, RGB565):
 //! - Waveform & grid: `x = 0..240`, `y = 10..210` (`DSO_WAVEFORM_OFFSET = 10`, `200` px tall)
-//! - Right stats panel: `x = 242..320`, `y = 0..220` (Triggered LED, `MnMx`, `Freq`, `Trigg`, `Offset`)
-//! - Bottom bar: `x = 0..320`, `y = 220..240` (`Volt`, `Time`, `Trigger`, `Arming`, `Coupling`)
+//! - Right stats panel: `x = 242..320`, `y = 0..219` (`TRIG` pill, `MnMx`, `Freq`, `Trigg`, `Offset`)
+//! - Bottom control bar: `x = 0..320`, `y = 220..240` (`Volt`, `Time`, `Trigger`, `Arming`, `Coupling` pills)
 
 use ili9341::ili9341::{FontFamily, Ili9341};
 
@@ -96,33 +96,58 @@ impl DSODisplay {
     }
 }
 
-const ILI_BLACK: u16 = 0x0000;
-const ILI_WHITE: u16 = 0xFFFF;
-const ILI_GREEN: u16 = 0x07E0;
-const ILI_BLUE: u16 = 0x001F;
-const ILI_RED: u16 = 0xF800;
-const ILI_YELLOW: u16 = 0xFFE0;
-const LIGHT_ILI_GREEN: u16 = 0x2F << 5;
-const DARK_ILI_GREEN: u16 = 0x1F << 5;
+const fn rgb565(r: u8, g: u8, b: u8) -> u16 {
+    (((r as u16) >> 3) << 11) | (((g as u16) >> 2) << 5) | ((b as u16) >> 3)
+}
+
+const SCREEN_W: usize = 320;
+const SCREEN_H: usize = 240;
+
+const BG_MAIN: u16 = rgb565(0x0D, 0x11, 0x17);
+const BG_PANEL: u16 = rgb565(0x13, 0x19, 0x22);
+const BG_BAR: u16 = rgb565(0x0F, 0x14, 0x1C);
+const BORDER_SUBTLE: u16 = rgb565(0x26, 0x30, 0x40);
+
+const GRID_LINE: u16 = rgb565(0x1E, 0x26, 0x33);
+const GRID_CENTER: u16 = rgb565(0x33, 0x41, 0x55);
+
+const TRACE_YELLOW: u16 = rgb565(0xFA, 0xCC, 0x15);
+const TRACE_CLIP_RED: u16 = rgb565(0xEF, 0x44, 0x44);
+const TRIG_LINE_CYAN: u16 = rgb565(0x38, 0xBD, 0xF8);
+
+const TEXT_PRIMARY: u16 = rgb565(0xF8, 0xFA, 0xFC);
+const TEXT_MUTED: u16 = rgb565(0x7C, 0x8B, 0xA1);
+const TEXT_BAR_INACTIVE: u16 = rgb565(0xCB, 0xD5, 0xE1);
+
+const PILL_INACTIVE: u16 = rgb565(0x1A, 0x22, 0x30);
+const PILL_ACTIVE: u16 = rgb565(0x25, 0x63, 0xEB);
+const STATUS_GREEN: u16 = rgb565(0x22, 0xC5, 0x5E);
+const STATUS_RED: u16 = rgb565(0xEF, 0x44, 0x44);
 
 const DSO_WAVEFORM_WIDTH: usize = 240;
 const DSO_WAVEFORM_HEIGHT: usize = 200;
-const DSO_WAVEFORM_OFFSET: usize = (240 - DSO_WAVEFORM_HEIGHT) / 4; // 10
+const DSO_WAVEFORM_OFFSET: usize = (SCREEN_H - DSO_WAVEFORM_HEIGHT) / 4; // 10
 const SCALE_STEP: usize = 20;
 const C_X: usize = 12;
 const C_Y: usize = 10;
 
-const DSO_LOW_BAR_BUTTON: usize = 68;
 const DSO_CHAR_HEIGHT: usize = 20;
 const DSO_HEIGHT_OFFSET: usize = 1;
 const DSO_INFO_START_COLUMN: usize = 242;
-const BG_STATS_HEIGHT: usize = 240 - 20;
-const BG_COLOR: u16 = LIGHT_ILI_GREEN;
+const BAR_HEIGHT: usize = 21;
+const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 219 (1px divider at 219, pills at 221..239)
+const BG_STATS_HEIGHT: usize = BAR_Y;
 
-const LED_X_OFFSET: usize = 10;
-const LED_Y_OFFSET: usize = 4;
-const LED_WIDTH: usize = 320 - DSO_INFO_START_COLUMN - LED_X_OFFSET * 2;
-const LED_HEIGHT: usize = 12;
+const PILL_MARGIN_X: usize = 2;
+const PILL_STRIDE_X: usize = 64;
+const PILL_WIDTH: usize = 60;
+const PILL_HEIGHT: usize = 18;
+const PILL_Y: usize = BAR_Y + 2;
+
+const LED_X_OFFSET: usize = 8;
+const LED_Y_OFFSET: usize = 3;
+const LED_WIDTH: usize = SCREEN_W - DSO_INFO_START_COLUMN - LED_X_OFFSET * 2;
+const LED_HEIGHT: usize = 15;
 
 const AUTOCAL_BOX_WIDTH: usize = 200;
 const AUTOCAL_BOX_HEIGHT: usize = 80;
@@ -172,11 +197,11 @@ fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
         || x == DSO_WAVEFORM_WIDTH
         || x == DSO_WAVEFORM_WIDTH / 2
     {
-        LIGHT_ILI_GREEN
+        GRID_CENTER
     } else if (x % SCALE_STEP) == 0 || (y_rel % SCALE_STEP) == 0 {
-        DARK_ILI_GREEN
+        GRID_LINE
     } else {
-        ILI_BLACK
+        BG_MAIN
     }
 }
 
@@ -191,7 +216,7 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
     }
 
     pub fn clear_screen(&mut self) {
-        self.tft.fill_screen(ILI_BLACK);
+        self.tft.fill_screen(BG_MAIN);
     }
 
     pub fn fill_screen(&mut self, color: u16) {
@@ -203,13 +228,13 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
             (*(&raw mut PREV_POS)).fill(120);
             (*(&raw mut PREV_SIZE)).fill(1);
         }
-        self.tft.set_text_color(LIGHT_ILI_GREEN, ILI_BLACK);
-        self.tft.fill_screen(ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_MAIN);
+        self.tft.fill_screen(BG_MAIN);
     }
 
     pub fn print_string(&mut self, x: usize, y: usize, text: &str) {
         self.tft.set_font_size(FontFamily::MediumFont);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_MAIN);
         self.tft.print(x, y, text);
         self.tft.set_font_size(FontFamily::SmallFont);
     }
@@ -220,7 +245,7 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
                 0,
                 SCALE_STEP * i + DSO_WAVEFORM_OFFSET,
                 SCALE_STEP * C_X,
-                DARK_ILI_GREEN,
+                GRID_LINE,
             );
         }
         for i in 0..=C_X {
@@ -228,50 +253,55 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
                 SCALE_STEP * i,
                 DSO_WAVEFORM_OFFSET,
                 SCALE_STEP * C_Y,
-                DARK_ILI_GREEN,
+                GRID_LINE,
             );
         }
 
-        // Border and center cross in bright green
+        // Border and center cross in brighter slate
         self.tft
-            .hline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_X, LIGHT_ILI_GREEN);
+            .hline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_X, GRID_CENTER);
         self.tft.hline(
             0,
             DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 1,
             SCALE_STEP * C_X,
-            LIGHT_ILI_GREEN,
+            GRID_CENTER,
         );
         self.tft.hline(
             0,
             DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT / 2,
             SCALE_STEP * C_X,
-            LIGHT_ILI_GREEN,
+            GRID_CENTER,
         );
         self.tft
-            .vline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, LIGHT_ILI_GREEN);
+            .vline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, GRID_CENTER);
         self.tft.vline(
             C_X * SCALE_STEP,
             DSO_WAVEFORM_OFFSET,
             SCALE_STEP * C_Y,
-            LIGHT_ILI_GREEN,
+            GRID_CENTER,
         );
         self.tft.vline(
             (C_X * SCALE_STEP) / 2,
             DSO_WAVEFORM_OFFSET,
             SCALE_STEP * C_Y,
-            LIGHT_ILI_GREEN,
+            GRID_CENTER,
         );
     }
 
     pub fn draw_triggered(&mut self, triggered: bool) {
-        let color = if triggered { ILI_GREEN } else { ILI_RED };
-        self.tft.square(
-            color,
+        let pill_color = if triggered { STATUS_GREEN } else { STATUS_RED };
+        let fg = if triggered { BG_MAIN } else { TEXT_PRIMARY };
+        self.tft.centered_button(
             DSO_INFO_START_COLUMN + LED_X_OFFSET,
             LED_Y_OFFSET,
             LED_WIDTH,
             LED_HEIGHT,
+            "TRIG",
+            fg,
+            pill_color,
+            BG_PANEL,
         );
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
     fn erase_vertical_span(&mut self, x: usize, y_rel_start: usize, sz: usize) {
@@ -298,15 +328,15 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
         let mut last = (data[0] as usize).min(DSO_WAVEFORM_HEIGHT - 1);
 
         for j in 1..(n - 1) {
-            let mut color = ILI_YELLOW;
+            let mut color = TRACE_YELLOW;
             let mut next = data[j] as usize;
             if next == 0 {
                 next = 1;
-                color = ILI_RED;
+                color = TRACE_CLIP_RED;
             }
             if next >= DSO_WAVEFORM_HEIGHT {
                 next = DSO_WAVEFORM_HEIGHT - 1;
-                color = ILI_RED;
+                color = TRACE_CLIP_RED;
             }
 
             let start = last.min(next);
@@ -322,35 +352,40 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
     }
 
     fn draw_info_header(&mut self, row: usize, info: &str) {
-        let y_box = DSO_HEIGHT_OFFSET + (HEADER_LINE[row] - 1) * DSO_CHAR_HEIGHT;
         let y_txt = DSO_HEIGHT_OFFSET + HEADER_LINE[row] * DSO_CHAR_HEIGHT - 4;
-        self.tft.square(
-            BG_COLOR,
-            DSO_INFO_START_COLUMN,
-            y_box,
-            320 - DSO_INFO_START_COLUMN,
-            DSO_CHAR_HEIGHT,
-        );
-        self.tft.set_text_color(ILI_BLACK, BG_COLOR);
-        self.tft.print(DSO_INFO_START_COLUMN + 2, y_txt, info);
+        self.tft.set_text_color(TEXT_MUTED, BG_PANEL);
+        self.tft.print(DSO_INFO_START_COLUMN + 6, y_txt, info);
     }
 
     pub fn draw_stats_background(&mut self) {
+        // Right sidebar background + 1px divider
+        self.tft.square(
+            BG_PANEL,
+            DSO_INFO_START_COLUMN,
+            0,
+            SCREEN_W - DSO_INFO_START_COLUMN,
+            BG_STATS_HEIGHT,
+        );
         self.tft
-            .vline(DSO_INFO_START_COLUMN, 0, BG_STATS_HEIGHT, BG_COLOR);
-        self.tft.vline(319, 0, BG_STATS_HEIGHT, BG_COLOR);
+            .vline(DSO_INFO_START_COLUMN, 0, BG_STATS_HEIGHT, BORDER_SUBTLE);
+
+        // Bottom control bar background + 1px top divider
+        self.tft.square(BG_BAR, 0, BAR_Y, SCREEN_W, BAR_HEIGHT);
+        self.tft.hline(0, BAR_Y, SCREEN_W, BORDER_SUBTLE);
+
         self.draw_info_header(MIN_ROW, "MnMx");
         self.draw_info_header(FREQ_ROW, "Freq");
         self.draw_info_header(TRIGGER_ROW, "Trigg");
         self.draw_info_header(VOLTAGE_OFFSET_ROW, "Offset");
-        self.tft.set_text_color(BG_COLOR, ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
     pub fn draw_voltage_trigger(&mut self, draw: bool, line: i32) {
         let y = ((DSO_WAVEFORM_HEIGHT / 2 + DSO_WAVEFORM_OFFSET) as i32 - line)
             .clamp(1, (DSO_WAVEFORM_HEIGHT - 1) as i32) as usize;
         if draw {
-            self.tft.hline(1, 1 + y, DSO_WAVEFORM_WIDTH - 2, ILI_BLUE);
+            self.tft
+                .hline(1, 1 + y, DSO_WAVEFORM_WIDTH - 2, TRIG_LINE_CYAN);
         } else {
             let y_rel = (1 + y).saturating_sub(DSO_WAVEFORM_OFFSET);
             let mut row_pixels = [0u16; DSO_WAVEFORM_WIDTH];
@@ -364,8 +399,12 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
     pub fn draw_vertical_trigger(&mut self, draw: bool, column: i32) {
         let x = column.clamp(0, (DSO_WAVEFORM_WIDTH - 1) as i32) as usize;
         if draw {
-            self.tft
-                .vline(x, DSO_WAVEFORM_OFFSET + 1, DSO_WAVEFORM_HEIGHT - 1, ILI_RED);
+            self.tft.vline(
+                x,
+                DSO_WAVEFORM_OFFSET + 1,
+                DSO_WAVEFORM_HEIGHT - 1,
+                TRACE_CLIP_RED,
+            );
         } else {
             self.erase_vertical_span(x, 1, DSO_WAVEFORM_HEIGHT - 1);
         }
@@ -373,13 +412,13 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
 
     pub fn draw_auto_setup(&mut self) {
         self.tft.fill_round_rect(
-            320 / 2 - AUTOCAL_BOX_WIDTH / 2,
-            240 / 2 - AUTOCAL_BOX_HEIGHT / 2,
+            SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2,
+            SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2,
             AUTOCAL_BOX_WIDTH,
             AUTOCAL_BOX_HEIGHT,
             4,
-            ILI_WHITE,
-            ILI_BLACK,
+            BORDER_SUBTLE,
+            BG_PANEL,
         );
     }
 
@@ -389,112 +428,108 @@ impl<'a, 'b> DsoDisplayNative<'a, 'b> {
             return;
         }
         self.tft.fill_round_rect(
-            320 / 2 - AUTOCAL_BOX_WIDTH / 2 + AUTOCAL_BORDER,
-            240 / 2 - AUTOCAL_BOX_HEIGHT / 2 + AUTOCAL_BORDER,
+            SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2 + AUTOCAL_BORDER,
+            SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2 + AUTOCAL_BORDER,
             pg,
             AUTOCAL_BOX_HEIGHT - AUTOCAL_BORDER * 2,
             4,
-            ILI_WHITE,
-            ILI_WHITE,
+            PILL_ACTIVE,
+            PILL_ACTIVE,
         );
     }
 
-    // --- Bottom bar (`y = 220..240`): Volt, Time, Trigger, Arming, Coupling ---
-    fn generic_bottom_draw(&mut self, column: usize, text: &str, highlight: bool) {
-        let x = (column - 1) * DSO_LOW_BAR_BUTTON + 1;
-        if x >= 320 {
+    // --- Bottom bar (`y = 221..239`): 5 flat rounded pills ---
+    fn generic_bottom_draw(&mut self, column: usize, text: &str, highlight: bool, accent_fg: u16) {
+        let x = PILL_MARGIN_X + (column - 1) * PILL_STRIDE_X;
+        if x >= SCREEN_W {
             return;
         }
-        let w = DSO_LOW_BAR_BUTTON.min(320 - x);
-        let y = 240 - 20;
-        let fg = if highlight {
-            ILI_BLACK
+        let w = PILL_WIDTH.min(SCREEN_W - x);
+        let fg = if highlight { TEXT_PRIMARY } else { accent_fg };
+        let button_color = if highlight {
+            PILL_ACTIVE
         } else {
-            LIGHT_ILI_GREEN
+            PILL_INACTIVE
         };
-        let button_color = if highlight { ILI_BLUE } else { ILI_BLACK };
         self.tft
-            .centered_button(x, y, w, 20, text, fg, button_color, ILI_BLACK);
-        self.tft.set_text_color(LIGHT_ILI_GREEN, ILI_BLACK);
+            .centered_button(x, PILL_Y, w, PILL_HEIGHT, text, fg, button_color, BG_BAR);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
     pub fn draw_volt(&mut self, text: &str, highlight: bool) {
-        self.generic_bottom_draw(COL_VOLTAGE, text, highlight);
+        self.generic_bottom_draw(COL_VOLTAGE, text, highlight, TEXT_BAR_INACTIVE);
     }
 
     pub fn draw_time(&mut self, text: &str, highlight: bool) {
-        self.generic_bottom_draw(COL_TIME, text, highlight);
+        self.generic_bottom_draw(COL_TIME, text, highlight, TEXT_BAR_INACTIVE);
     }
 
     pub fn draw_trigger(&mut self, text: &str, highlight: bool) {
-        self.generic_bottom_draw(COL_TRIGGER, text, highlight);
+        self.generic_bottom_draw(COL_TRIGGER, text, highlight, TEXT_BAR_INACTIVE);
     }
 
     pub fn draw_arming(&mut self, text: &str, highlight: bool) {
-        self.generic_bottom_draw(COL_ARMING, text, highlight);
+        self.generic_bottom_draw(COL_ARMING, text, highlight, TEXT_BAR_INACTIVE);
     }
 
     pub fn draw_coupling(&mut self, text: &str, highlight: bool) {
-        self.generic_bottom_draw(COL_STAT_COUPLING, text, highlight);
+        self.generic_bottom_draw(COL_STAT_COUPLING, text, highlight, STATUS_GREEN);
     }
 
-    // --- Right-hand measurement values (`x = 244..319`) ---
+    // --- Right-hand measurement values (`x = 248..319`) ---
     fn print_measurement(&mut self, row: usize, val: f32) {
         let mut buf = [0u8; 24];
         let s = fmt_pretty_volt(val, &mut buf);
         let y = DSO_HEIGHT_OFFSET + DISPLAY_LINE[row] * DSO_CHAR_HEIGHT - 5;
-        self.tft.set_cursor(DSO_INFO_START_COLUMN + 2, y);
-        self.tft.print_up_to(s, 320 - 4 - DSO_INFO_START_COLUMN);
+        let x = DSO_INFO_START_COLUMN + 6;
+        self.tft.set_cursor(x, y);
+        self.tft.print_up_to(s, SCREEN_W - 2 - x);
     }
 
     pub fn draw_fq(&mut self, fq: i32) {
         let y_cursor = DSO_HEIGHT_OFFSET + DISPLAY_LINE[FREQ_ROW] * DSO_CHAR_HEIGHT - 5;
+        let x = DSO_INFO_START_COLUMN + 6;
         if fq == 0 {
             let y_box = DSO_HEIGHT_OFFSET + (DISPLAY_LINE[FREQ_ROW] - 1) * DSO_CHAR_HEIGHT;
-            self.tft.square(
-                ILI_BLACK,
-                DSO_INFO_START_COLUMN + 1,
-                y_box,
-                319 - (DSO_INFO_START_COLUMN + 1),
-                DSO_CHAR_HEIGHT,
-            );
-            self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-            self.tft.print(DSO_INFO_START_COLUMN + 2, y_cursor, "-");
+            self.tft
+                .square(BG_PANEL, x, y_box, SCREEN_W - 2 - x, DSO_CHAR_HEIGHT);
+            self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+            self.tft.print(x, y_cursor, "-");
             return;
         }
         let mut buf = [0u8; 24];
         let s = fmt_fq(fq, &mut buf);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-        self.tft.set_cursor(DSO_INFO_START_COLUMN + 2, y_cursor);
-        self.tft.print_up_to(s, 319 - (DSO_INFO_START_COLUMN + 2));
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        self.tft.set_cursor(x, y_cursor);
+        self.tft.print_up_to(s, SCREEN_W - 2 - x);
     }
 
     pub fn draw_min_max(&mut self, mn: f32, mx: f32) {
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
         self.print_measurement(MIN_ROW, mn);
         self.print_measurement(MAX_ROW, mx);
     }
 
     pub fn print_trigger_value(&mut self, volt: f32, hilight: bool) {
         let (fg, bg) = if hilight {
-            (ILI_BLACK, ILI_WHITE)
+            (TEXT_PRIMARY, PILL_ACTIVE)
         } else {
-            (ILI_WHITE, ILI_BLACK)
+            (TEXT_PRIMARY, BG_PANEL)
         };
         self.tft.set_text_color(fg, bg);
         self.print_measurement(TRIGGER_ROW, volt);
-        self.tft.set_text_color(LIGHT_ILI_GREEN, ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
     pub fn print_offset_value(&mut self, volt: f32, hilight: bool) {
         let (fg, bg) = if hilight {
-            (ILI_BLACK, ILI_WHITE)
+            (TEXT_PRIMARY, PILL_ACTIVE)
         } else {
-            (ILI_WHITE, ILI_BLACK)
+            (TEXT_PRIMARY, BG_PANEL)
         };
         self.tft.set_text_color(fg, bg);
         self.print_measurement(VOLTAGE_OFFSET_ROW, volt);
-        self.tft.set_text_color(LIGHT_ILI_GREEN, ILI_BLACK);
+        self.tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 }
 
@@ -507,7 +542,6 @@ impl<'b> IliColumnExt for Ili9341<'b> {
         if colors.is_empty() {
             return;
         }
-        // Check if uniform color (common case for black interior or vertical grid line)
         let first = colors[0];
         if colors.iter().all(|&c| c == first) {
             self.vline(x, y, colors.len(), first);
@@ -542,7 +576,12 @@ fn fmt_signed_3digits<'a>(mut val: i32, suffix: u8, buf: &'a mut [u8; 24]) -> &'
     core::str::from_utf8(&buf[..idx]).unwrap_or("")
 }
 
-fn fmt_float_02_2<'a>(mut value: f32, post_digit: usize, suffix: &str, buf: &'a mut [u8; 24]) -> &'a str {
+fn fmt_float_02_2<'a>(
+    mut value: f32,
+    post_digit: usize,
+    suffix: &str,
+    buf: &'a mut [u8; 24],
+) -> &'a str {
     let mut idx = 0;
     if value < 0.0 {
         buf[idx] = b'-';
