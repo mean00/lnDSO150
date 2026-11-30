@@ -4,6 +4,7 @@ use crate::dso_capture::DSOCapture;
 use crate::dso_control::DsoControl;
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
+use crate::dso_tft::with_tft;
 
 static mut DISPLAY_BUF_STORAGE: [u8; 240] = [0; 240];
 
@@ -14,11 +15,15 @@ pub struct MainLoop;
 
 impl MainLoop {
     pub fn redraw_everything() {
-        DSODisplay::cleanup();
-        DsoGfx::set_small_font();
-        DSODisplay::draw_grid();
-        DSODisplay::draw_stats_background();
-        DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
-        DSODisplay::draw_trigger(DSOCapture::get_trigger_mode_as_text(), false);
+        let coupling = DsoControl::get_coupling_state_as_str();
+        let trigger = DSOCapture::get_trigger_mode_as_text();
+        with_tft(|tft| {
+            DSODisplay::cleanup_on(tft);
+            DsoGfx::set_small_font_on(tft);
+            DSODisplay::draw_grid_on(tft);
+            DSODisplay::draw_stats_background_on(tft);
+            DSODisplay::draw_coupling_on(tft, coupling, false);
+            DSODisplay::draw_trigger_on(tft, trigger, false);
+        });
     }
 }

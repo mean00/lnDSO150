@@ -203,9 +203,6 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     init_sim_tft();
-    unsafe {
-        DSODisplay::new(dso_tft::rust_tft());
-    }
     DSOCapture::set_voltage_range(VoltageRange::V1);
     DSOCapture::set_time_base(TimeBase::Ms1);
     DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);

@@ -1,5 +1,9 @@
 //! Minimal host `rust_esprit` shim for `rs_sim_ui`.
 
+#[path = "../../../esprit/rust/rs_rtos/src/singleton.rs"]
+pub mod singleton;
+pub use singleton::{ConstSingleton, LateSingleton};
+
 use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;

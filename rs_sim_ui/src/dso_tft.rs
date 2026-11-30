@@ -1,9 +1,13 @@
-//! PC simulator `Ili9341` instance backed by a 320x240 RGB565 framebuffer.
-
-use std::cell::UnsafeCell;
+//! PC simulator `Ili9341` singleton backed by a 320x240 RGB565 framebuffer.
+//!
+//! Mirrors the firmware `dso_tft` API (`with_tft` / `try_with_tft`) using
+//! `ConstSingleton<SimFb>` and `LateSingleton<Box<Ili9341<'static>>>` so all
+//! symlinked UI modules (`dso_display.rs`, `dso_gfx.rs`, `menu_engine.rs`)
+//! compile identically on host and target without `unsafe` or `&'static mut`.
 
 use ili9341::access::Ili9341Access;
 use ili9341::ili9341::Ili9341;
+use rust_esprit::{ConstSingleton, LateSingleton};
 
 pub const LCD_W: usize = 320;
 pub const LCD_H: usize = 240;
@@ -50,50 +54,45 @@ impl SimFb {
     }
 }
 
-struct FbCell(UnsafeCell<SimFb>);
-unsafe impl Sync for FbCell {}
-
-static SIM_FB: FbCell = FbCell(UnsafeCell::new(SimFb::new()));
+static SIM_FB: ConstSingleton<SimFb> = ConstSingleton::new(SimFb::new());
 
 struct SimAccess;
 
 impl Ili9341Access for SimAccess {
     fn send_byte(&mut self, b: u8) {
-        let fb = unsafe { &mut *SIM_FB.0.get() };
-        if let Some(hi) = fb.hi_byte.take() {
-            let w = ((hi as u16) << 8) | (b as u16);
-            fb.push_word(w);
-        } else {
-            fb.hi_byte = Some(b);
-        }
+        SIM_FB.with(|fb| {
+            if let Some(hi) = fb.hi_byte.take() {
+                let w = ((hi as u16) << 8) | (b as u16);
+                fb.push_word(w);
+            } else {
+                fb.hi_byte = Some(b);
+            }
+        });
     }
 
     fn send_word(&mut self, w: u16) {
-        let fb = unsafe { &mut *SIM_FB.0.get() };
-        fb.push_word(w);
+        SIM_FB.with(|fb| fb.push_word(w));
     }
 
     fn update_hw_rotation(&mut self, _rotation: usize) {}
 
     fn set_address(&mut self, x: usize, y: usize, w: usize, h: usize) {
-        let fb = unsafe { &mut *SIM_FB.0.get() };
-        fb.win_x = x;
-        fb.win_y = y;
-        fb.win_w = w.max(1);
-        fb.win_h = h.max(1);
-        fb.cur_x = 0;
-        fb.cur_y = 0;
-        fb.hi_byte = None;
+        SIM_FB.with(|fb| {
+            fb.win_x = x;
+            fb.win_y = y;
+            fb.win_w = w.max(1);
+            fb.win_h = h.max(1);
+            fb.cur_x = 0;
+            fb.cur_y = 0;
+            fb.hi_byte = None;
+        });
     }
 
     fn data_begin(&mut self) {}
     fn data_end(&mut self) {}
 }
 
-struct TftCell(UnsafeCell<Option<Box<Ili9341<'static>>>>);
-unsafe impl Sync for TftCell {}
-
-static SIM_TFT: TftCell = TftCell(UnsafeCell::new(None));
+static SIM_TFT: LateSingleton<Box<Ili9341<'static>>> = LateSingleton::empty();
 
 pub fn init_sim_tft() {
     let mut tft = Ili9341::new(
@@ -105,32 +104,30 @@ pub fn init_sim_tft() {
         &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
     );
     tft.set_rotation(1);
-    unsafe {
-        *SIM_TFT.0.get() = Some(tft);
-    }
+    SIM_TFT.init(tft);
 }
 
-pub fn with_rust_tft<R>(f: impl FnOnce(&mut Ili9341<'static>) -> R) -> Option<R> {
-    unsafe { (*SIM_TFT.0.get()).as_deref_mut().map(f) }
-}
-
-/// # Safety
-/// Must be called after `init_sim_tft()`.
 #[inline(always)]
-pub unsafe fn rust_tft() -> &'static mut Ili9341<'static> {
-    unsafe { (*SIM_TFT.0.get()).as_deref_mut().unwrap_unchecked() }
+pub fn with_tft<R>(f: impl FnOnce(&mut Ili9341<'static>) -> R) -> R {
+    SIM_TFT.with(|boxed| f(boxed))
+}
+
+#[inline(always)]
+pub fn try_with_tft<R>(f: impl FnOnce(&mut Ili9341<'static>) -> R) -> Option<R> {
+    SIM_TFT.try_with(|boxed| f(boxed))
 }
 
 pub fn copy_fb_rgba(out: &mut [u8]) {
-    let fb = unsafe { &*SIM_FB.0.get() };
-    for (i, &c) in fb.pixels.iter().enumerate() {
-        let r = (((c >> 11) & 0x1F) * 255 / 31) as u8;
-        let g = (((c >> 5) & 0x3F) * 255 / 63) as u8;
-        let b = ((c & 0x1F) * 255 / 31) as u8;
-        let base = i * 4;
-        out[base] = r;
-        out[base + 1] = g;
-        out[base + 2] = b;
-        out[base + 3] = 255;
-    }
+    SIM_FB.with(|fb| {
+        for (i, &c) in fb.pixels.iter().enumerate() {
+            let r = (((c >> 11) & 0x1F) * 255 / 31) as u8;
+            let g = (((c >> 5) & 0x3F) * 255 / 63) as u8;
+            let b = ((c & 0x1F) * 255 / 31) as u8;
+            let base = i * 4;
+            out[base] = r;
+            out[base + 1] = g;
+            out[base + 2] = b;
+            out[base + 3] = 255;
+        }
+    });
 }
