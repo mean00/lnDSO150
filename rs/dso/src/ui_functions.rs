@@ -3,9 +3,7 @@
 use crate::auto_setup::run_auto_setup;
 use crate::capture_state::{ArmingMode, DsoCaptureState};
 use crate::dso_capture::DSOCapture;
-use crate::dso_control::{
-    DsoButton, DsoControl, EVENT_LONG_PRESS, EVENT_SHORT_PRESS,
-};
+use crate::dso_control::{DsoButton, DsoControl, EVENT_LONG_PRESS, EVENT_SHORT_PRESS};
 use crate::dso_display::DSODisplay;
 use crate::main_loop::MainLoop;
 use crate::setting_menu::SettingMenu;
@@ -149,9 +147,9 @@ impl UiFunctions {
             ArmingMode::Multi => "Multi",
             ArmingMode::Invalid => "???",
         };
-        crate::dso_tft::with_rust_tft(|tft| {
-            crate::dso_display::DsoDisplayNative::new(tft).draw_arming(txt, on);
-        });
+        //crate::dso_tft::with_rust_tft(|tft| {
+        crate::dso_display::DSODisplay::draw_arming(txt, on);
+        //});
     }
 
     pub fn arming_incdec(inc: i32) {
@@ -193,13 +191,13 @@ impl UiFunctions {
                         return;
                     }
 
-                    let cur = unsafe { *(&raw const CURRENT_MENU) };
+                    let cur = unsafe { CURRENT_MENU };
                     if let Some(menu) = cur {
                         if menu.my_key() == key {
                             menu.redraw(false);
                             let next = menu.toggle_next();
                             unsafe {
-                                *(&raw mut CURRENT_MENU) = next;
+                                CURRENT_MENU = next;
                             }
                             if let Some(m) = next {
                                 m.redraw(true);
@@ -211,7 +209,7 @@ impl UiFunctions {
 
                     let next = ActiveMenu::top_for_button(key);
                     unsafe {
-                        *(&raw mut CURRENT_MENU) = next;
+                        CURRENT_MENU = next;
                     }
                     if let Some(m) = next {
                         m.redraw(true);
@@ -223,7 +221,7 @@ impl UiFunctions {
                         SettingMenu::run();
                         MainLoop::redraw_everything();
                         unsafe {
-                            *(&raw mut CURRENT_MENU) = None;
+                            CURRENT_MENU = None;
                         }
                         Self::init_ui_event();
                         DSOCapture::start_capture(240);
@@ -233,7 +231,7 @@ impl UiFunctions {
                         run_auto_setup();
                         MainLoop::redraw_everything();
                         unsafe {
-                            *(&raw mut CURRENT_MENU) = None;
+                            CURRENT_MENU = None;
                         }
                         Self::init_ui_event();
                         DSOCapture::start_capture(240);
@@ -245,12 +243,11 @@ impl UiFunctions {
         }
 
         let incdec = DsoControl::get_rotary_value();
-        if incdec != 0 {
-            if let Some(menu) = unsafe { *(&raw const CURRENT_MENU) } {
+        if incdec != 0
+            && let Some(menu) = unsafe { CURRENT_MENU } {
                 menu.incdec(incdec);
                 menu.redraw(true);
             }
-        }
     }
 }
 

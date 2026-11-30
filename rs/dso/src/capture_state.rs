@@ -1,18 +1,18 @@
 //! Safe Rust implementation of DSOCaptureState.
 
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-
 use crate::dso_capture::{CaptureState, DSOCapture};
-
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+use atomic_enum::atomic_enum;
+use core::sync::atomic::{AtomicBool, Ordering};
+#[atomic_enum]
+#[derive(PartialEq)]
 pub enum ArmingMode {
     Single = 0,
     Multi = 1,
     Invalid = 2,
 }
+//state.store(CatState::Alive, Ordering::Relaxed);
 
-static ARMING_MODE: AtomicU8 = AtomicU8::new(ArmingMode::Multi as u8);
+static ARMING_MODE: AtomicArmingMode = AtomicArmingMode::new(ArmingMode::Multi);
 static CAPTURING: AtomicBool = AtomicBool::new(true);
 
 pub struct DsoCaptureState;
@@ -50,15 +50,11 @@ impl DsoCaptureState {
     }
 
     pub fn get_arming_mode() -> ArmingMode {
-        match ARMING_MODE.load(Ordering::Relaxed) {
-            0 => ArmingMode::Single,
-            1 => ArmingMode::Multi,
-            _ => ArmingMode::Invalid,
-        }
+        ARMING_MODE.load(Ordering::Relaxed)
     }
 
     pub fn set_arming_mode(mode: ArmingMode) {
-        ARMING_MODE.store(mode as u8, Ordering::Relaxed);
+        ARMING_MODE.store(mode, Ordering::Relaxed);
     }
 
     pub fn user_press() {
@@ -68,44 +64,4 @@ impl DsoCaptureState {
             ArmingMode::Invalid => {}
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_start() {
-    DsoCaptureState::start_capture();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_stop() {
-    DsoCaptureState::stop_capture();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_toggle() {
-    DsoCaptureState::toggle_state();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_processed() {
-    DsoCaptureState::capture_processed();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_user_press() {
-    DsoCaptureState::user_press();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_get_arming_mode() -> u8 {
-    DsoCaptureState::get_arming_mode() as u8
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_state_set_arming_mode(mode: u8) {
-    let m = match mode {
-        0 => ArmingMode::Single,
-        1 => ArmingMode::Multi,
-        _ => ArmingMode::Invalid,
-    };
-    DsoCaptureState::set_arming_mode(m);
 }

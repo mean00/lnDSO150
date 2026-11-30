@@ -12,7 +12,8 @@ font_2bpp = []
 
 [dependencies]
 cty = "0.2.2"
-rust_esprit = { workspace = true, features = ["fake_std"] }
+atomic_enum = "0.3"
+rust_esprit = { workspace = true, features = ["fake_std","fake_std"] }
 rs_rtos = { path = "../../esprit/rust/rs_rtos", features = ["fake_std"] }
 ufmt = { workspace = true }
 heapless = { workspace = true }

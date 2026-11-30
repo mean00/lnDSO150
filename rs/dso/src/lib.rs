@@ -10,6 +10,7 @@ pub mod dso_adc;
 pub mod dso_capture;
 pub mod dso_control;
 pub mod dso_display;
+pub mod dso_display_const;
 pub mod dso_gfx;
 pub mod dso_test;
 pub mod dso_tft;

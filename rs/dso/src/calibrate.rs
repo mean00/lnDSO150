@@ -18,13 +18,3 @@ impl DsoCalibrate {
         DsoGfx::center("Done!", 3);
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_calibrate_draw_zero_prompt() {
-    DsoCalibrate::draw_zero_calibrate_prompt();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_calibrate_draw_done() {
-    DsoCalibrate::draw_calibrate_done();
-}

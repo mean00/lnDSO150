@@ -1,5 +1,5 @@
 //! PC simulator `DSOCapture` shim generating a live synthetic waveform.
-
+#![allow(clippy::mut_from_ref)]
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 pub const NB_CAPTURE_VOLTAGE: i32 = 11;
@@ -188,6 +188,15 @@ static COUPLING_AC: AtomicBool = AtomicBool::new(true);
 pub struct DSOCapture;
 
 impl DSOCapture {
+    pub fn time_base_to_frequency(_tb: TimeBase) -> i32 {
+        1
+    }
+    pub fn get_data_minmax() -> (f32, f32) {
+        (0.3, 5.0)
+    }
+    pub fn get_min_voltage_value() -> f32 {
+        0.3
+    }
     pub fn generate_sim_wave(phase: f32) {
         let tb = Self::get_time_base() as usize;
         let us_per_px = TIME_US_PER_DIV[tb] / 20.0;

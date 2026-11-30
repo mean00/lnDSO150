@@ -76,6 +76,11 @@ impl MainLoop {
         // 1. Initialize Port B arbiter & LCD first (matching C++ `setup()`)
         PortArbiter::init(1);
         crate::dso_tft::init_rust_tft();
+
+        unsafe {
+            DSODisplay::new(crate::dso_tft::rust_tft());
+        }
+
         DSODisplay::clear_screen();
 
         unsafe {

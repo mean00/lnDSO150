@@ -18,6 +18,7 @@ pub mod capture_state;
 pub mod dso_capture;
 pub mod dso_control;
 pub mod dso_display;
+mod dso_display_const;
 pub mod dso_gfx;
 pub mod dso_tft;
 pub mod fonts;
@@ -28,9 +29,7 @@ pub mod show_capture;
 pub mod ui_functions;
 
 use crate::dso_capture::{CaptureState, DSOCapture, TimeBase, TriggerMode, VoltageRange};
-use crate::dso_control::{
-    DsoButton, DsoControl, DsoCoupling, EVENT_LONG_PRESS, EVENT_SHORT_PRESS,
-};
+use crate::dso_control::{DsoButton, DsoControl, DsoCoupling, EVENT_LONG_PRESS, EVENT_SHORT_PRESS};
 use crate::dso_display::DSODisplay;
 use crate::dso_tft::{LCD_H, LCD_W, copy_fb_rgba, init_sim_tft};
 use crate::main_loop::MainLoop;
@@ -113,7 +112,7 @@ impl SimInputTracker {
             let (mx, my) = mouse_position();
             let lx = (mx / 2.0) as usize;
             let ly = (my / 2.0) as usize;
-            if ly >= 219 && ly < LCD_H && lx < LCD_W {
+            if (219..LCD_H).contains(&ly) && lx < LCD_W {
                 Some(lx / 64)
             } else {
                 None
@@ -204,7 +203,9 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     init_sim_tft();
-
+    unsafe {
+        DSODisplay::new(dso_tft::rust_tft());
+    }
     DSOCapture::set_voltage_range(VoltageRange::V1);
     DSOCapture::set_time_base(TimeBase::Ms1);
     DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
