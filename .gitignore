@@ -24,3 +24,6 @@ updat*.*
 sb
 target
 .sccache
+*.nbproject
+*.old
+*.new
