@@ -4,39 +4,43 @@
 //! - Waveform & grid: `x = 0..240`, `y = 10..210` (`DSO_WAVEFORM_OFFSET = 10`, `200` px tall)
 //! - Right stats panel: `x = 242..320`, `y = 0..219` (`TRIG` pill, `MnMx`, `Freq`, `Trigg`, `Offset`)
 //! - Bottom control bar: `x = 0..320`, `y = 220..240` (`Volt`, `Time`, `Trigger`, `Arming`, `Coupling` pills)
-#![allow(static_mut_refs)]
-use ili9341::ili9341::{FontFamily, Ili9341};
-pub struct DSODisplay;
-use crate::dso_display_const::*;
+//!
+//! # Singleton Pattern & Rationale
+//!
+//! `DSODisplay` owns only its waveform erase history (`prev_pos`, `prev_size`)
+//! in a zero-overhead [`ConstSingleton<DisplayState>`] and borrows the shared
+//! panel on demand via [`crate::dso_tft::with_tft`]. It deliberately does
+//! **not** cache `&'static mut Ili9341` (which would alias `DsoGfx`/`MenuEngine`
+//! and require a discarded `DSODisplay::new(...)` call).
+//!
+//! Core drawing helpers take `tft: &mut Ili9341<'_>` so compound operations
+//! never nest `with_tft` borrows, and `pub(crate) *_on` helpers allow
+//! multi-step redraws (e.g. `MainLoop::redraw_everything`) to batch inside a
+//! single `with_tft` block.
 
-struct LocalData {
+use ili9341::ili9341::{FontFamily, Ili9341};
+use rust_esprit::ConstSingleton;
+
+use crate::dso_display_const::*;
+use crate::dso_tft::with_tft;
+
+pub struct DSODisplay;
+
+struct DisplayState {
     prev_pos: [u8; 256],
     prev_size: [u8; 256],
-    inited: bool,
-    tft: Option<&'static mut Ili9341<'static>>,
 }
-static mut LOCAL_DATA: LocalData = LocalData {
-    prev_pos: [0; 256],
-    prev_size: [0; 256],
-    inited: false,
-    tft: None,
-};
 
-//#[inline]
-//fn local_ref() -> &'static mut LocalData {
-//unsafe { &mut (*(&raw mut LOCAL_DATA)) }
-//}
-
-#[inline]
-fn tft() -> &'static mut Ili9341<'static> {
-    unsafe {
-        let data = &mut *core::ptr::addr_of_mut!(LOCAL_DATA);
-        match data.tft.as_mut() {
-            Some(t) => t,
-            None => panic!("oops"),
+impl DisplayState {
+    const fn new() -> Self {
+        Self {
+            prev_pos: [0; 256],
+            prev_size: [0; 256],
         }
     }
 }
+
+static DISPLAY: ConstSingleton<DisplayState> = ConstSingleton::new(DisplayState::new());
 
 #[inline]
 fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
@@ -54,50 +58,41 @@ fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
         BG_MAIN
     }
 }
-#[inline]
-fn prev_pos() -> &'static mut [u8; 256] {
-    unsafe { &mut LOCAL_DATA.prev_pos }
-}
-#[inline]
-fn prev_size() -> &'static mut [u8; 256] {
-    unsafe { &mut LOCAL_DATA.prev_size }
-}
+
 impl DSODisplay {
-    pub fn new(t: &'static mut Ili9341) -> Self {
-        unsafe {
-            LOCAL_DATA.tft = Some(t);
-            LOCAL_DATA.inited = true;
-        }
-        DSODisplay {}
-    }
     pub fn clear_screen() {
-        tft().fill_screen(BG_MAIN);
+        with_tft(|tft| tft.fill_screen(BG_MAIN));
     }
 
     pub fn fill_screen(color: u16) {
-        tft().fill_screen(color);
+        with_tft(|tft| tft.fill_screen(color));
+    }
+
+    pub(crate) fn cleanup_on(tft: &mut Ili9341<'_>) {
+        DISPLAY.with(|st| {
+            st.prev_pos.fill(120);
+            st.prev_size.fill(1);
+        });
+        tft.set_text_color(TEXT_PRIMARY, BG_MAIN);
+        tft.fill_screen(BG_MAIN);
     }
 
     pub fn cleanup() {
-        prev_pos().fill(120);
-        prev_size().fill(1);
-        let t = tft();
-        t.set_text_color(TEXT_PRIMARY, BG_MAIN);
-        t.fill_screen(BG_MAIN);
+        with_tft(Self::cleanup_on);
     }
 
     pub fn print_string(x: usize, y: usize, text: &str) {
-        let t = tft();
-        t.set_font_size(FontFamily::MediumFont);
-        t.set_text_color(TEXT_PRIMARY, BG_MAIN);
-        t.print(x, y, text);
-        t.set_font_size(FontFamily::SmallFont);
+        with_tft(|tft| {
+            tft.set_font_size(FontFamily::MediumFont);
+            tft.set_text_color(TEXT_PRIMARY, BG_MAIN);
+            tft.print(x, y, text);
+            tft.set_font_size(FontFamily::SmallFont);
+        });
     }
 
-    pub fn draw_grid() {
-        let t = tft();
+    pub(crate) fn draw_grid_on(tft: &mut Ili9341<'_>) {
         for i in 0..=C_Y {
-            t.hline(
+            tft.hline(
                 0,
                 SCALE_STEP * i + DSO_WAVEFORM_OFFSET,
                 SCALE_STEP * C_X,
@@ -105,7 +100,7 @@ impl DSODisplay {
             );
         }
         for i in 0..=C_X {
-            t.vline(
+            tft.vline(
                 SCALE_STEP * i,
                 DSO_WAVEFORM_OFFSET,
                 SCALE_STEP * C_Y,
@@ -114,27 +109,27 @@ impl DSODisplay {
         }
 
         // Border and center cross in brighter slate
-        t.hline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_X, GRID_CENTER);
-        t.hline(
+        tft.hline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_X, GRID_CENTER);
+        tft.hline(
             0,
             DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 1,
             SCALE_STEP * C_X,
             GRID_CENTER,
         );
-        t.hline(
+        tft.hline(
             0,
             DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT / 2,
             SCALE_STEP * C_X,
             GRID_CENTER,
         );
-        t.vline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, GRID_CENTER);
-        t.vline(
+        tft.vline(0, DSO_WAVEFORM_OFFSET, SCALE_STEP * C_Y, GRID_CENTER);
+        tft.vline(
             C_X * SCALE_STEP,
             DSO_WAVEFORM_OFFSET,
             SCALE_STEP * C_Y,
             GRID_CENTER,
         );
-        t.vline(
+        tft.vline(
             (C_X * SCALE_STEP) / 2,
             DSO_WAVEFORM_OFFSET,
             SCALE_STEP * C_Y,
@@ -142,24 +137,29 @@ impl DSODisplay {
         );
     }
 
+    pub fn draw_grid() {
+        with_tft(Self::draw_grid_on);
+    }
+
     pub fn draw_triggered(triggered: bool) {
         let pill_color = if triggered { STATUS_GREEN } else { STATUS_RED };
         let fg = if triggered { BG_MAIN } else { TEXT_PRIMARY };
-        let t = tft();
-        t.centered_button(
-            DSO_INFO_START_COLUMN + LED_X_OFFSET,
-            LED_Y_OFFSET,
-            LED_WIDTH,
-            LED_HEIGHT,
-            "TRIG",
-            fg,
-            pill_color,
-            BG_PANEL,
-        );
-        t.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        with_tft(|tft| {
+            tft.centered_button(
+                DSO_INFO_START_COLUMN + LED_X_OFFSET,
+                LED_Y_OFFSET,
+                LED_WIDTH,
+                LED_HEIGHT,
+                "TRIG",
+                fg,
+                pill_color,
+                BG_PANEL,
+            );
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        });
     }
 
-    fn erase_vertical_span(x: usize, y_rel_start: usize, sz: usize) {
+    fn erase_vertical_span_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, sz: usize) {
         let mut buf = [0u16; DSO_WAVEFORM_HEIGHT];
         let count = sz.min(DSO_WAVEFORM_HEIGHT.saturating_sub(y_rel_start));
         if count == 0 {
@@ -168,7 +168,7 @@ impl DSODisplay {
         for (k, slot) in buf.iter_mut().enumerate().take(count) {
             *slot = grid_pixel_color(x, y_rel_start + k);
         }
-        tft().square_with_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
+        tft.square_with_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
     }
 
     pub fn draw_wave_form(data: &[u8]) {
@@ -177,102 +177,117 @@ impl DSODisplay {
             return;
         }
 
-        let mut last = (data[0] as usize).min(DSO_WAVEFORM_HEIGHT - 1);
-        let prev_pos = prev_pos();
-        let prev_size = prev_size();
-        for j in 1..(n - 1) {
-            let mut color = TRACE_YELLOW;
-            let mut next = data[j] as usize;
-            if next == 0 {
-                next = 1;
-                color = TRACE_CLIP_RED;
-            }
-            if next >= DSO_WAVEFORM_HEIGHT {
-                next = DSO_WAVEFORM_HEIGHT - 1;
-                color = TRACE_CLIP_RED;
-            }
+        DISPLAY.with(|st| {
+            with_tft(|tft| {
+                let mut last = (data[0] as usize).min(DSO_WAVEFORM_HEIGHT - 1);
+                for j in 1..(n - 1) {
+                    let mut color = TRACE_YELLOW;
+                    let mut next = data[j] as usize;
+                    if next == 0 {
+                        next = 1;
+                        color = TRACE_CLIP_RED;
+                    }
+                    if next >= DSO_WAVEFORM_HEIGHT {
+                        next = DSO_WAVEFORM_HEIGHT - 1;
+                        color = TRACE_CLIP_RED;
+                    }
 
-            let start = last.min(next);
-            let sz = last.abs_diff(next).max(1);
+                    let start = last.min(next);
+                    let sz = last.abs_diff(next).max(1);
 
-            Self::erase_vertical_span(j, prev_pos[j] as usize, prev_size[j] as usize);
-            tft().vline(j, start + DSO_WAVEFORM_OFFSET, sz, color);
+                    Self::erase_vertical_span_on(
+                        tft,
+                        j,
+                        st.prev_pos[j] as usize,
+                        st.prev_size[j] as usize,
+                    );
+                    tft.vline(j, start + DSO_WAVEFORM_OFFSET, sz, color);
 
-            prev_pos[j] = start as u8;
-            prev_size[j] = sz as u8;
-            last = next;
-        }
+                    st.prev_pos[j] = start as u8;
+                    st.prev_size[j] = sz as u8;
+                    last = next;
+                }
+            });
+        });
     }
 
-    fn draw_info_header(row: usize, info: &str) {
+    fn draw_info_header_on(tft: &mut Ili9341<'_>, row: usize, info: &str) {
         let y_txt = DSO_HEIGHT_OFFSET + HEADER_LINE[row] * DSO_CHAR_HEIGHT - 4;
-        let t = tft();
-        t.set_text_color(TEXT_MUTED, BG_PANEL);
-        t.print(DSO_INFO_START_COLUMN + 6, y_txt, info);
+        tft.set_text_color(TEXT_MUTED, BG_PANEL);
+        tft.print(DSO_INFO_START_COLUMN + 6, y_txt, info);
     }
 
-    pub fn draw_stats_background() {
+    pub(crate) fn draw_stats_background_on(tft: &mut Ili9341<'_>) {
         // Right sidebar background + 1px divider
-        let t = tft();
-        t.square(
+        tft.square(
             BG_PANEL,
             DSO_INFO_START_COLUMN,
             0,
             SCREEN_W - DSO_INFO_START_COLUMN,
             BG_STATS_HEIGHT,
         );
-        t.vline(DSO_INFO_START_COLUMN, 0, BG_STATS_HEIGHT, BORDER_SUBTLE);
+        tft.vline(DSO_INFO_START_COLUMN, 0, BG_STATS_HEIGHT, BORDER_SUBTLE);
 
         // Bottom control bar background + 1px top divider
-        t.square(BG_BAR, 0, BAR_Y - 3, SCREEN_W, SCREEN_H - (BAR_Y - 3));
-        t.hline(0, BAR_Y - 3, SCREEN_W, BORDER_SUBTLE);
+        tft.square(BG_BAR, 0, BAR_Y - 3, SCREEN_W, SCREEN_H - (BAR_Y - 3));
+        tft.hline(0, BAR_Y - 3, SCREEN_W, BORDER_SUBTLE);
 
-        Self::draw_info_header(MIN_ROW, "MnMx");
-        Self::draw_info_header(FREQ_ROW, "Freq");
-        Self::draw_info_header(TRIGGER_ROW, "Trigg");
-        Self::draw_info_header(VOLTAGE_OFFSET_ROW, "Offset");
-        t.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        Self::draw_info_header_on(tft, MIN_ROW, "MnMx");
+        Self::draw_info_header_on(tft, FREQ_ROW, "Freq");
+        Self::draw_info_header_on(tft, TRIGGER_ROW, "Trigg");
+        Self::draw_info_header_on(tft, VOLTAGE_OFFSET_ROW, "Offset");
+        tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+    }
+
+    pub fn draw_stats_background() {
+        with_tft(Self::draw_stats_background_on);
     }
 
     pub fn draw_voltage_trigger(draw: bool, line: i32) {
         let y = ((DSO_WAVEFORM_HEIGHT / 2 + DSO_WAVEFORM_OFFSET) as i32 - line)
             .clamp(1, (DSO_WAVEFORM_HEIGHT - 1) as i32) as usize;
-        if draw {
-            tft().hline(1, 1 + y, DSO_WAVEFORM_WIDTH - 2, TRIG_LINE_CYAN);
-        } else {
-            let y_rel = (1 + y).saturating_sub(DSO_WAVEFORM_OFFSET);
-            let mut row_pixels = [0u16; DSO_WAVEFORM_WIDTH];
-            for (x, slot) in row_pixels.iter_mut().enumerate() {
-                *slot = grid_pixel_color(x, y_rel);
+        with_tft(|tft| {
+            if draw {
+                tft.hline(1, 1 + y, DSO_WAVEFORM_WIDTH - 2, TRIG_LINE_CYAN);
+            } else {
+                let y_rel = (1 + y).saturating_sub(DSO_WAVEFORM_OFFSET);
+                let mut row_pixels = [0u16; DSO_WAVEFORM_WIDTH];
+                for (x, slot) in row_pixels.iter_mut().enumerate() {
+                    *slot = grid_pixel_color(x, y_rel);
+                }
+                tft.send_data(0, 1 + y, &row_pixels);
             }
-            tft().send_data(0, 1 + y, &row_pixels);
-        }
+        });
     }
 
     pub fn draw_vertical_trigger(draw: bool, column: i32) {
         let x = column.clamp(0, (DSO_WAVEFORM_WIDTH - 1) as i32) as usize;
-        if draw {
-            tft().vline(
-                x,
-                DSO_WAVEFORM_OFFSET + 1,
-                DSO_WAVEFORM_HEIGHT - 1,
-                TRACE_CLIP_RED,
-            );
-        } else {
-            Self::erase_vertical_span(x, 1, DSO_WAVEFORM_HEIGHT - 1);
-        }
+        with_tft(|tft| {
+            if draw {
+                tft.vline(
+                    x,
+                    DSO_WAVEFORM_OFFSET + 1,
+                    DSO_WAVEFORM_HEIGHT - 1,
+                    TRACE_CLIP_RED,
+                );
+            } else {
+                Self::erase_vertical_span_on(tft, x, 1, DSO_WAVEFORM_HEIGHT - 1);
+            }
+        });
     }
 
     pub fn draw_auto_setup() {
-        tft().fill_round_rect(
-            SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2,
-            SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2,
-            AUTOCAL_BOX_WIDTH,
-            AUTOCAL_BOX_HEIGHT,
-            4,
-            BORDER_SUBTLE,
-            BG_PANEL,
-        );
+        with_tft(|tft| {
+            tft.fill_round_rect(
+                SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2,
+                SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2,
+                AUTOCAL_BOX_WIDTH,
+                AUTOCAL_BOX_HEIGHT,
+                4,
+                BORDER_SUBTLE,
+                BG_PANEL,
+            );
+        });
     }
 
     pub fn draw_auto_setup_step(step: i32) {
@@ -280,19 +295,27 @@ impl DSODisplay {
         if pg < 8 {
             return;
         }
-        tft().fill_round_rect(
-            SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2 + AUTOCAL_BORDER,
-            SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2 + AUTOCAL_BORDER,
-            pg,
-            AUTOCAL_BOX_HEIGHT - AUTOCAL_BORDER * 2,
-            4,
-            PILL_ACTIVE,
-            PILL_ACTIVE,
-        );
+        with_tft(|tft| {
+            tft.fill_round_rect(
+                SCREEN_W / 2 - AUTOCAL_BOX_WIDTH / 2 + AUTOCAL_BORDER,
+                SCREEN_H / 2 - AUTOCAL_BOX_HEIGHT / 2 + AUTOCAL_BORDER,
+                pg,
+                AUTOCAL_BOX_HEIGHT - AUTOCAL_BORDER * 2,
+                4,
+                PILL_ACTIVE,
+                PILL_ACTIVE,
+            );
+        });
     }
 
     // --- Bottom bar (`y = 221..239`): 5 flat rounded pills ---
-    fn generic_bottom_draw(column: usize, text: &str, highlight: bool, accent_fg: u16) {
+    fn generic_bottom_draw_on(
+        tft: &mut Ili9341<'_>,
+        column: usize,
+        text: &str,
+        highlight: bool,
+        accent_fg: u16,
+    ) {
         let x = PILL_MARGIN_X + (column - 1) * PILL_STRIDE_X;
         if x >= SCREEN_W {
             return;
@@ -304,62 +327,79 @@ impl DSODisplay {
         } else {
             PILL_INACTIVE
         };
-        tft().centered_button(x, PILL_Y, w, PILL_HEIGHT, text, fg, button_color, BG_BAR);
-        tft().set_text_color(TEXT_PRIMARY, BG_PANEL);
+        tft.centered_button(x, PILL_Y, w, PILL_HEIGHT, text, fg, button_color, BG_BAR);
+        tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
     pub fn draw_volt(text: &str, highlight: bool) {
-        Self::generic_bottom_draw(COL_VOLTAGE, text, highlight, TEXT_BAR_INACTIVE);
+        with_tft(|tft| {
+            Self::generic_bottom_draw_on(tft, COL_VOLTAGE, text, highlight, TEXT_BAR_INACTIVE);
+        });
     }
 
     pub fn draw_time(text: &str, highlight: bool) {
-        Self::generic_bottom_draw(COL_TIME, text, highlight, TEXT_BAR_INACTIVE);
+        with_tft(|tft| {
+            Self::generic_bottom_draw_on(tft, COL_TIME, text, highlight, TEXT_BAR_INACTIVE);
+        });
+    }
+
+    pub(crate) fn draw_trigger_on(tft: &mut Ili9341<'_>, text: &str, highlight: bool) {
+        Self::generic_bottom_draw_on(tft, COL_TRIGGER, text, highlight, TEXT_BAR_INACTIVE);
     }
 
     pub fn draw_trigger(text: &str, highlight: bool) {
-        Self::generic_bottom_draw(COL_TRIGGER, text, highlight, TEXT_BAR_INACTIVE);
+        with_tft(|tft| Self::draw_trigger_on(tft, text, highlight));
     }
 
     pub fn draw_arming(text: &str, highlight: bool) {
-        Self::generic_bottom_draw(COL_ARMING, text, highlight, TEXT_BAR_INACTIVE);
+        with_tft(|tft| {
+            Self::generic_bottom_draw_on(tft, COL_ARMING, text, highlight, TEXT_BAR_INACTIVE);
+        });
+    }
+
+    pub(crate) fn draw_coupling_on(tft: &mut Ili9341<'_>, text: &str, highlight: bool) {
+        Self::generic_bottom_draw_on(tft, COL_STAT_COUPLING, text, highlight, STATUS_GREEN);
     }
 
     pub fn draw_coupling(text: &str, highlight: bool) {
-        Self::generic_bottom_draw(COL_STAT_COUPLING, text, highlight, STATUS_GREEN);
+        with_tft(|tft| Self::draw_coupling_on(tft, text, highlight));
     }
 
     // --- Right-hand measurement values (`x = 248..319`) ---
-    fn print_measurement(row: usize, val: f32) {
+    fn print_measurement_on(tft: &mut Ili9341<'_>, row: usize, val: f32) {
         let mut buf = [0u8; 24];
         let s = fmt_pretty_volt(val, &mut buf);
         let y = DSO_HEIGHT_OFFSET + DISPLAY_LINE[row] * DSO_CHAR_HEIGHT - 5;
         let x = DSO_INFO_START_COLUMN + 6;
-        tft().set_cursor(x, y);
-        tft().print_up_to(s, SCREEN_W - 2 - x);
+        tft.set_cursor(x, y);
+        tft.print_up_to(s, SCREEN_W - 2 - x);
     }
 
     pub fn draw_fq(fq: i32) {
-        let t = tft();
-        let y_cursor = DSO_HEIGHT_OFFSET + DISPLAY_LINE[FREQ_ROW] * DSO_CHAR_HEIGHT - 5;
-        let x = DSO_INFO_START_COLUMN + 6;
-        if fq == 0 {
-            let y_box = DSO_HEIGHT_OFFSET + (DISPLAY_LINE[FREQ_ROW] - 1) * DSO_CHAR_HEIGHT;
-            t.square(BG_PANEL, x, y_box, SCREEN_W - 2 - x, DSO_CHAR_HEIGHT);
-            t.set_text_color(TEXT_PRIMARY, BG_PANEL);
-            t.print(x, y_cursor, "-");
-            return;
-        }
-        let mut buf = [0u8; 24];
-        let s = fmt_fq(fq, &mut buf);
-        t.set_text_color(TEXT_PRIMARY, BG_PANEL);
-        t.set_cursor(x, y_cursor);
-        t.print_up_to(s, SCREEN_W - 2 - x);
+        with_tft(|tft| {
+            let y_cursor = DSO_HEIGHT_OFFSET + DISPLAY_LINE[FREQ_ROW] * DSO_CHAR_HEIGHT - 5;
+            let x = DSO_INFO_START_COLUMN + 6;
+            if fq == 0 {
+                let y_box = DSO_HEIGHT_OFFSET + (DISPLAY_LINE[FREQ_ROW] - 1) * DSO_CHAR_HEIGHT;
+                tft.square(BG_PANEL, x, y_box, SCREEN_W - 2 - x, DSO_CHAR_HEIGHT);
+                tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+                tft.print(x, y_cursor, "-");
+                return;
+            }
+            let mut buf = [0u8; 24];
+            let s = fmt_fq(fq, &mut buf);
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+            tft.set_cursor(x, y_cursor);
+            tft.print_up_to(s, SCREEN_W - 2 - x);
+        });
     }
 
     pub fn draw_min_max(mn: f32, mx: f32) {
-        tft().set_text_color(TEXT_PRIMARY, BG_PANEL);
-        Self::print_measurement(MIN_ROW, mn);
-        Self::print_measurement(MAX_ROW, mx);
+        with_tft(|tft| {
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+            Self::print_measurement_on(tft, MIN_ROW, mn);
+            Self::print_measurement_on(tft, MAX_ROW, mx);
+        });
     }
 
     pub fn print_trigger_value(volt: f32, hilight: bool) {
@@ -368,9 +408,11 @@ impl DSODisplay {
         } else {
             (TEXT_PRIMARY, BG_PANEL)
         };
-        tft().set_text_color(fg, bg);
-        Self::print_measurement(TRIGGER_ROW, volt);
-        tft().set_text_color(TEXT_PRIMARY, BG_PANEL);
+        with_tft(|tft| {
+            tft.set_text_color(fg, bg);
+            Self::print_measurement_on(tft, TRIGGER_ROW, volt);
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        });
     }
 
     pub fn print_offset_value(volt: f32, hilight: bool) {
@@ -379,9 +421,11 @@ impl DSODisplay {
         } else {
             (TEXT_PRIMARY, BG_PANEL)
         };
-        tft().set_text_color(fg, bg);
-        Self::print_measurement(VOLTAGE_OFFSET_ROW, volt);
-        tft().set_text_color(TEXT_PRIMARY, BG_PANEL);
+        with_tft(|tft| {
+            tft.set_text_color(fg, bg);
+            Self::print_measurement_on(tft, VOLTAGE_OFFSET_ROW, volt);
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        });
     }
 }
 

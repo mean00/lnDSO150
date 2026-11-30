@@ -1,11 +1,14 @@
 //! Safe Rust implementation of DSO_testSignal.
+//!
+//! `TEST_TIMER` is stored in a `LateSingleton<PwmTimer>` initialized during
+//! startup (`TestSignal::init`) and accessed via scoped `try_with(...)`.
 
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use rust_esprit::{Gpio, Pin, PinMode, PwmTimer};
+use rust_esprit::{Gpio, LateSingleton, Pin, PinMode, PwmTimer};
 
 static TEST_FQ: AtomicI32 = AtomicI32::new(1000);
 static TEST_LARGE: AtomicBool = AtomicBool::new(true);
-static mut TEST_TIMER: Option<PwmTimer> = None;
+static TEST_TIMER: LateSingleton<PwmTimer> = LateSingleton::empty();
 
 pub struct TestSignal;
 
@@ -17,9 +20,7 @@ impl TestSignal {
             if let Ok(mut timer) = PwmTimer::from_pin(pin) {
                 timer.set_pwm_mode(50);
                 timer.enable();
-                unsafe {
-                    *(&raw mut TEST_TIMER) = Some(timer);
-                }
+                TEST_TIMER.init(timer);
             }
         }
         TEST_FQ.store(1000, Ordering::Relaxed);
@@ -29,11 +30,9 @@ impl TestSignal {
     pub fn set_frequency(fq: i32) -> bool {
         TEST_FQ.store(fq, Ordering::Relaxed);
         if fq > 0 {
-            unsafe {
-                if let Some(timer) = (*(&raw mut TEST_TIMER)).as_mut() {
-                    timer.set_pwm_frequency(fq as u32);
-                }
-            }
+            TEST_TIMER.try_with(|timer| {
+                timer.set_pwm_frequency(fq as u32);
+            });
         }
         true
     }

@@ -1,11 +1,17 @@
 //! Full Rust implementation of `main.cpp::setup()` + `dso_mainLoop.cpp` (`MainLoop`).
+//!
+//! # Singleton Pattern
+//! - `EVT_GROUP` uses `LateSingleton<EventGroup>` backed by `EventGroup::uninit()` +
+//!   `init_static()` (zero heap) and shared `&EventGroup` access via `.get()`.
+//! - `redraw_everything()` batches all initial screen draws under one `with_tft` borrow.
 
-use rust_esprit::{EventGroup, Pin, delay_ms};
+use rust_esprit::{EventGroup, LateSingleton, Pin, delay_ms};
 
 use crate::dso_capture::{DSOCapture, TimeBase, TriggerMode, VoltageRange};
 use crate::dso_control::{DsoControl, DsoCoupling, DsoEvent};
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
+use crate::dso_tft::with_tft;
 use crate::port_arbiter::PortArbiter;
 use crate::show_capture::ShowCapture;
 use crate::test_signal::TestSignal;
@@ -14,17 +20,16 @@ use crate::ui_functions::UiFunctions;
 static mut CAPTURE_BUF_STORAGE: [f32; 240] = [0.0; 240];
 static mut DISPLAY_BUF_STORAGE: [u8; 240] = [0; 240];
 
-static mut RUST_EVT_GROUP: Option<EventGroup> = None;
+static EVT_GROUP: LateSingleton<EventGroup> = LateSingleton::empty();
 
-fn get_evt_group() -> &'static mut EventGroup {
-    unsafe {
-        if (*(&raw const RUST_EVT_GROUP)).is_none() {
-            let mut g = EventGroup::new();
-            g.take_ownership();
-            *(&raw mut RUST_EVT_GROUP) = Some(g);
-        }
-        (*(&raw mut RUST_EVT_GROUP)).as_mut().unwrap_unchecked()
+fn init_evt_group() -> &'static EventGroup {
+    if !EVT_GROUP.is_initialized() {
+        let mut g = EventGroup::uninit();
+        g.init_static();
+        g.take_ownership();
+        EVT_GROUP.init(g);
     }
+    EVT_GROUP.get()
 }
 
 #[unsafe(no_mangle)]
@@ -43,12 +48,16 @@ pub struct MainLoop;
 
 impl MainLoop {
     pub fn redraw_everything() {
-        DSODisplay::cleanup();
-        DsoGfx::set_small_font();
-        DSODisplay::draw_grid();
-        DSODisplay::draw_stats_background();
-        DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
-        DSODisplay::draw_trigger(DSOCapture::get_trigger_mode_as_text(), false);
+        let coupling = DsoControl::get_coupling_state_as_str();
+        let trigger = DSOCapture::get_trigger_mode_as_text();
+        with_tft(|tft| {
+            DSODisplay::cleanup_on(tft);
+            DsoGfx::set_small_font_on(tft);
+            DSODisplay::draw_grid_on(tft);
+            DSODisplay::draw_stats_background_on(tft);
+            DSODisplay::draw_coupling_on(tft, coupling, false);
+            DSODisplay::draw_trigger_on(tft, trigger, false);
+        });
     }
 
     pub fn on_control_event(evt: DsoEvent) {
@@ -56,7 +65,7 @@ impl MainLoop {
             DsoEvent::Coupling => DSO_EVT_COUPLING,
             DsoEvent::Control => DSO_EVT_UI,
         };
-        get_evt_group().set_events(flag);
+        EVT_GROUP.get().set_events(flag);
     }
 
     pub fn control_cb(evt: i32) {
@@ -65,11 +74,11 @@ impl MainLoop {
             1 => DSO_EVT_COUPLING,
             _ => return,
         };
-        get_evt_group().set_events(flag);
+        EVT_GROUP.get().set_events(flag);
     }
 
     pub fn capture_cb() {
-        get_evt_group().set_events(DSO_EVT_CAPTURE);
+        EVT_GROUP.get().set_events(DSO_EVT_CAPTURE);
     }
 
     pub fn run() -> ! {
@@ -77,17 +86,13 @@ impl MainLoop {
         PortArbiter::init(1);
         crate::dso_tft::init_rust_tft();
 
-        unsafe {
-            DSODisplay::new(crate::dso_tft::rust_tft());
-        }
-
         DSODisplay::clear_screen();
 
         unsafe {
             captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
             displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
         }
-        let evt_grp = get_evt_group();
+        let evt_grp = init_evt_group();
 
         // 2. Initialize Test Signal (`PIN_TEST_SIGNAL = PA7`, `PIN_TEST_SIGNAL_AMP = PB12`)
         TestSignal::init(Pin::PA7 as u32, Pin::PB12 as u32);
@@ -155,7 +160,7 @@ pub extern "C" fn rs_main_loop_init() {
         captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
         displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
     }
-    let _ = get_evt_group();
+    let _ = init_evt_group();
 }
 
 #[unsafe(no_mangle)]

@@ -1,13 +1,122 @@
 //! Native Rust `DsoGfx` on top of `ili9341::Ili9341`.
+//!
+//! # Singleton & Composition Pattern
+//!
+//! `DsoGfx` is stateless: it never caches `&'static mut Ili9341` and never
+//! constructs/discards a per-call wrapper struct.
+//! - Core helpers (`*_on(tft: &mut Ili9341<'_>, ...)`) operate directly on a
+//!   borrowed panel so compound operations (`new_page`, `print_menu_title`)
+//!   borrow `TFT` **once** without nesting `with_tft`.
+//! - Public `DsoGfx::*` methods provide terse single-call access via
+//!   [`crate::dso_tft::with_tft`]; `pub(crate)` `*_on` methods allow multi-step
+//!   callers (e.g. `MainLoop::redraw_everything`) to batch inside one `with_tft`.
 
-use ili9341::ili9341::FontFamily;
+use ili9341::ili9341::{FontFamily, Ili9341};
+
+use crate::dso_tft::with_tft;
+
+const FONT_SIZE_X: isize = 14;
+const FONT_SIZE_Y: isize = 30;
+const ILI_BLACK: u16 = 0x0000;
+const ILI_WHITE: u16 = 0xFFFF;
+
+fn char_to_pix(x: isize, y: isize) -> (usize, usize) {
+    let l = if y < 0 {
+        240 + FONT_SIZE_Y * y
+    } else {
+        FONT_SIZE_Y * y + FONT_SIZE_Y
+    };
+    let w = if x < 0 {
+        320 + FONT_SIZE_X * x
+    } else {
+        FONT_SIZE_X * x
+    };
+    (w.max(0) as usize, l.max(0) as usize)
+}
+
+fn clear_on(tft: &mut Ili9341<'_>, color: u16) {
+    tft.fill_screen(color);
+}
+
+fn clear_body_on(tft: &mut Ili9341<'_>, color: u16) {
+    tft.square(color, 0, FONT_SIZE_Y as usize, 320, 240 - FONT_SIZE_Y as usize);
+}
+
+fn printxy_on(tft: &mut Ili9341<'_>, x: isize, y: isize, text: &str) {
+    let (px, py) = char_to_pix(x, y);
+    tft.print(px, py, text);
+}
+
+fn center_on(tft: &mut Ili9341<'_>, text: &str, y: isize) {
+    let colx = ((320 - (text.len() as isize) * FONT_SIZE_X) / 2).max(0) as usize;
+    let (_, coly) = char_to_pix(0, y);
+    tft.print(colx, coly, text);
+}
+
+fn print_button_on(
+    tft: &mut Ili9341<'_>,
+    x: isize,
+    y: isize,
+    w: usize,
+    text: &str,
+    fg: u16,
+    bg: u16,
+    _r: u16,
+) {
+    let (px, py) = char_to_pix(x, y);
+    tft.square(bg, px, py.saturating_sub(FONT_SIZE_Y as usize), w, FONT_SIZE_Y as usize);
+    tft.set_text_color(fg, bg);
+    tft.print(px + 4, py, text);
+    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+}
+
+fn print_menu_title_on(tft: &mut Ili9341<'_>, title: &str) {
+    tft.square(0x001F, 0, 0, 320, FONT_SIZE_Y as usize);
+    tft.set_text_color(ILI_WHITE, 0x001F);
+    center_on(tft, title, 0);
+    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+}
+
+fn new_page_on(tft: &mut Ili9341<'_>, title: &str) {
+    clear_on(tft, ILI_BLACK);
+    print_menu_title_on(tft, title);
+}
+
+fn subtitle_on(tft: &mut Ili9341<'_>, title: &str) {
+    tft.set_text_color(0xFFE0, ILI_BLACK);
+    center_on(tft, title, 1);
+    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+}
+
+fn bottom_line_on(tft: &mut Ili9341<'_>, text: &str) {
+    tft.square(ILI_BLACK, 0, 240 - FONT_SIZE_Y as usize, 320, FONT_SIZE_Y as usize);
+    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+    center_on(tft, text, -1);
+}
+
+fn markup_on(tft: &mut Ili9341<'_>, mut text: &str) {
+    let mut inverted = false;
+    while let Some(pos) = text.find('@') {
+        if pos > 0 {
+            for c in text[..pos].chars() {
+                tft.write_char(c);
+            }
+        }
+        text = &text[pos + 1..];
+        inverted = !inverted;
+        if inverted {
+            tft.set_text_color(ILI_BLACK, ILI_WHITE);
+        } else {
+            tft.set_text_color(ILI_WHITE, ILI_BLACK);
+        }
+    }
+    for c in text.chars() {
+        tft.write_char(c);
+    }
+    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+}
 
 pub struct DsoGfx;
-
-#[inline(always)]
-fn gfx() -> DsoGfxNative<'static, 'static> {
-    DsoGfxNative::new(unsafe { crate::dso_tft::rust_tft() })
-}
 
 impl DsoGfx {
     fn cstr_to_str<'a>(p: *const u8) -> &'a str {
@@ -17,60 +126,77 @@ impl DsoGfx {
         unsafe { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
     }
 
+    pub(crate) fn set_small_font_on(tft: &mut Ili9341<'_>) {
+        tft.set_font_size(FontFamily::SmallFont);
+    }
+
     pub fn set_small_font() {
-        gfx().tft.set_font_size(FontFamily::SmallFont);
+        with_tft(|tft| Self::set_small_font_on(tft));
     }
 
     pub fn set_big_font(big: bool) {
-        gfx().tft.set_font_size(if big {
-            FontFamily::BigFont
-        } else {
-            FontFamily::MediumFont
+        with_tft(|tft| {
+            tft.set_font_size(if big {
+                FontFamily::BigFont
+            } else {
+                FontFamily::MediumFont
+            });
         });
     }
 
     pub fn set_text_color(fg: i32, bg: i32) {
-        gfx().tft.set_text_color(fg as u16, bg as u16);
+        with_tft(|tft| tft.set_text_color(fg as u16, bg as u16));
     }
 
     pub fn clear(color: i32) {
-        gfx().clear(color as u16);
+        with_tft(|tft| clear_on(tft, color as u16));
     }
 
     pub fn clear_body(color: i32) {
-        gfx().clear_body(color as u16);
+        with_tft(|tft| clear_body_on(tft, color as u16));
     }
 
     pub fn new_page(title: &str) {
-        gfx().new_page(title);
+        with_tft(|tft| new_page_on(tft, title));
     }
 
     pub fn print_menu_title(title: &str) {
-        gfx().print_menu_title(title);
+        with_tft(|tft| print_menu_title_on(tft, title));
     }
 
     pub fn subtitle(title: &str) {
-        gfx().subtitle(title);
+        with_tft(|tft| subtitle_on(tft, title));
     }
 
     pub fn bottom_line(text: &str) {
-        gfx().bottom_line(text);
+        with_tft(|tft| bottom_line_on(tft, text));
     }
 
     pub fn center(text: &str, y: i32) {
-        gfx().center(text, y as isize);
+        with_tft(|tft| center_on(tft, text, y as isize));
     }
 
     pub fn markup(text: &str) {
-        gfx().markup(text);
+        with_tft(|tft| markup_on(tft, text));
     }
 
     pub fn printxy(x: i32, y: i32, text: &str) {
-        gfx().printxy(x as isize, y as isize, text);
+        with_tft(|tft| printxy_on(tft, x as isize, y as isize, text));
     }
 
     pub fn print_button(x: i32, y: i32, w: i32, text: &str, fg: i32, bg: i32, r: i32) {
-        gfx().print_button(x as isize, y as isize, w.max(0) as usize, text, fg as u16, bg as u16, r as u16);
+        with_tft(|tft| {
+            print_button_on(
+                tft,
+                x as isize,
+                y as isize,
+                w.max(0) as usize,
+                text,
+                fg as u16,
+                bg as u16,
+                r as u16,
+            );
+        });
     }
 }
 
@@ -115,111 +241,14 @@ pub extern "C" fn rs_dso_gfx_printxy(x: i32, y: i32, text: *const u8) {
     DsoGfx::printxy(x, y, DsoGfx::cstr_to_str(text));
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_print_button(x: i32, y: i32, w: i32, text: *const u8, fg: i32, bg: i32, r: i32) {
+pub extern "C" fn rs_dso_gfx_print_button(
+    x: i32,
+    y: i32,
+    w: i32,
+    text: *const u8,
+    fg: i32,
+    bg: i32,
+    r: i32,
+) {
     DsoGfx::print_button(x, y, w, DsoGfx::cstr_to_str(text), fg, bg, r);
-}
-
-use ili9341::ili9341::Ili9341;
-
-const FONT_SIZE_X: isize = 14;
-const FONT_SIZE_Y: isize = 30;
-const ILI_BLACK: u16 = 0x0000;
-const ILI_WHITE: u16 = 0xFFFF;
-
-/// Native Rust `DSO_GFX` implementation on top of `ili9341::Ili9341`.
-pub struct DsoGfxNative<'a, 'b> {
-    pub tft: &'a mut Ili9341<'b>,
-}
-
-impl<'a, 'b> DsoGfxNative<'a, 'b> {
-    pub fn new(tft: &'a mut Ili9341<'b>) -> Self {
-        Self { tft }
-    }
-
-    fn char_to_pix(x: isize, y: isize) -> (usize, usize) {
-        let l = if y < 0 {
-            240 + FONT_SIZE_Y * y
-        } else {
-            FONT_SIZE_Y * y + FONT_SIZE_Y
-        };
-        let w = if x < 0 {
-            320 + FONT_SIZE_X * x
-        } else {
-            FONT_SIZE_X * x
-        };
-        (w.max(0) as usize, l.max(0) as usize)
-    }
-
-    pub fn clear(&mut self, color: u16) {
-        self.tft.fill_screen(color);
-    }
-
-    pub fn clear_body(&mut self, color: u16) {
-        self.tft.square(color, 0, FONT_SIZE_Y as usize, 320, 240 - FONT_SIZE_Y as usize);
-    }
-
-    pub fn printxy(&mut self, x: isize, y: isize, text: &str) {
-        let (px, py) = Self::char_to_pix(x, y);
-        self.tft.print(px, py, text);
-    }
-
-    pub fn center(&mut self, text: &str, y: isize) {
-        let colx = ((320 - (text.len() as isize) * FONT_SIZE_X) / 2).max(0) as usize;
-        let (_, coly) = Self::char_to_pix(0, y);
-        self.tft.print(colx, coly, text);
-    }
-
-    pub fn print_button(&mut self, x: isize, y: isize, w: usize, text: &str, fg: u16, bg: u16, _r: u16) {
-        let (px, py) = Self::char_to_pix(x, y);
-        self.tft.square(bg, px, py.saturating_sub(FONT_SIZE_Y as usize), w, FONT_SIZE_Y as usize);
-        self.tft.set_text_color(fg, bg);
-        self.tft.print(px + 4, py, text);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-    }
-
-    pub fn print_menu_title(&mut self, title: &str) {
-        self.tft.square(0x001F, 0, 0, 320, FONT_SIZE_Y as usize);
-        self.tft.set_text_color(ILI_WHITE, 0x001F);
-        self.center(title, 0);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-    }
-
-    pub fn new_page(&mut self, title: &str) {
-        self.clear(ILI_BLACK);
-        self.print_menu_title(title);
-    }
-
-    pub fn subtitle(&mut self, title: &str) {
-        self.tft.set_text_color(0xFFE0, ILI_BLACK);
-        self.center(title, 1);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-    }
-
-    pub fn bottom_line(&mut self, text: &str) {
-        self.tft.square(ILI_BLACK, 0, 240 - FONT_SIZE_Y as usize, 320, FONT_SIZE_Y as usize);
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-        self.center(text, -1);
-    }
-
-    pub fn markup(&mut self, mut text: &str) {
-        let mut inverted = false;
-        while let Some(pos) = text.find('@') {
-            if pos > 0 {
-                for c in text[..pos].chars() {
-                    self.tft.write_char(c);
-                }
-            }
-            text = &text[pos + 1..];
-            inverted = !inverted;
-            if inverted {
-                self.tft.set_text_color(ILI_BLACK, ILI_WHITE);
-            } else {
-                self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-            }
-        }
-        for c in text.chars() {
-            self.tft.write_char(c);
-        }
-        self.tft.set_text_color(ILI_WHITE, ILI_BLACK);
-    }
 }

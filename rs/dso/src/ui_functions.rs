@@ -72,7 +72,8 @@ impl ActiveMenu {
     }
 }
 
-static mut CURRENT_MENU: Option<ActiveMenu> = None;
+static CURRENT_MENU: rust_esprit::ConstSingleton<Option<ActiveMenu>> =
+    rust_esprit::ConstSingleton::new(None);
 
 pub struct UiFunctions;
 
@@ -191,14 +192,12 @@ impl UiFunctions {
                         return;
                     }
 
-                    let cur = unsafe { CURRENT_MENU };
+                    let cur = CURRENT_MENU.with(|m| *m);
                     if let Some(menu) = cur {
                         if menu.my_key() == key {
                             menu.redraw(false);
                             let next = menu.toggle_next();
-                            unsafe {
-                                CURRENT_MENU = next;
-                            }
+                            CURRENT_MENU.with(|m| *m = next);
                             if let Some(m) = next {
                                 m.redraw(true);
                             }
@@ -208,9 +207,7 @@ impl UiFunctions {
                     }
 
                     let next = ActiveMenu::top_for_button(key);
-                    unsafe {
-                        CURRENT_MENU = next;
-                    }
+                    CURRENT_MENU.with(|m| *m = next);
                     if let Some(m) = next {
                         m.redraw(true);
                     }
@@ -220,9 +217,7 @@ impl UiFunctions {
                         DSOCapture::stop_capture();
                         SettingMenu::run();
                         MainLoop::redraw_everything();
-                        unsafe {
-                            CURRENT_MENU = None;
-                        }
+                        CURRENT_MENU.with(|m| *m = None);
                         Self::init_ui_event();
                         DSOCapture::start_capture(240);
                     }
@@ -230,9 +225,7 @@ impl UiFunctions {
                         DSOCapture::stop_capture();
                         run_auto_setup();
                         MainLoop::redraw_everything();
-                        unsafe {
-                            CURRENT_MENU = None;
-                        }
+                        CURRENT_MENU.with(|m| *m = None);
                         Self::init_ui_event();
                         DSOCapture::start_capture(240);
                     }
@@ -244,7 +237,7 @@ impl UiFunctions {
 
         let incdec = DsoControl::get_rotary_value();
         if incdec != 0
-            && let Some(menu) = unsafe { CURRENT_MENU } {
+            && let Some(menu) = CURRENT_MENU.with(|m| *m) {
                 menu.incdec(incdec);
                 menu.redraw(true);
             }

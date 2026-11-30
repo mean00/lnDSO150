@@ -271,7 +271,7 @@ static CAPTURE_STATE: AtomicI32 = AtomicI32::new(CaptureState::Stopped as i32);
 static CAPTURE_CB: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 static CAPTURE_PIN: AtomicU32 = AtomicU32::new(0);
 
-static mut RUST_ADC: Option<RsDsoAdc> = None;
+static RUST_ADC: rust_esprit::LateSingleton<RsDsoAdc> = rust_esprit::LateSingleton::empty();
 
 static ADC_CAPTURE_CBS: DsoAdcCallbacks = DsoAdcCallbacks {
     get_watchdog: Some(adc_get_watchdog),
@@ -441,9 +441,7 @@ pub extern "C" fn rs_dso_capture_initialize(pin: u32) {
     adc.set_callbacks((&raw const ADC_CAPTURE_CBS).cast::<c_void>());
     adc.set_cb(Some(adc_capture_done_cb));
     adc.set_source(TimeBase::Ms1.sampling_fq(), pin, 0, 0, 0);
-    unsafe {
-        *(&raw mut RUST_ADC) = Some(adc);
-    }
+    RUST_ADC.init(adc);
 }
 
 pub struct DSOCapture;
@@ -460,43 +458,39 @@ impl DSOCapture {
         let nb = samples.clamp(1, (DSO_CAPTURE_INTERNAL_BUFFER_SIZE / 2) as i32);
         unsafe {
             DSO_CAPTURE_NB = nb;
-            if let Some(adc) = (*(&raw mut RUST_ADC)).as_mut() {
-                match Self::state() {
-                    CaptureState::Running | CaptureState::Done => adc.stop_capture(),
-                    CaptureState::Stopped => {}
+        }
+        RUST_ADC.try_with(|adc| {
+            match Self::state() {
+                CaptureState::Running | CaptureState::Done => adc.stop_capture(),
+                CaptureState::Stopped => {}
+            }
+            adc.set_cb(Some(adc_capture_done_cb));
+            CAPTURE_STATE.store(CaptureState::Running as i32, Ordering::Release);
+            let buf = (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
+            match Self::get_trigger_mode() {
+                TriggerMode::Run => {
+                    adc.start_dma_transfer(nb, buf);
                 }
-                adc.set_cb(Some(adc_capture_done_cb));
-                CAPTURE_STATE.store(CaptureState::Running as i32, Ordering::Release);
-                let buf = (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
-                match Self::get_trigger_mode() {
-                    TriggerMode::Run => {
-                        adc.start_dma_transfer(nb, buf);
-                    }
-                    TriggerMode::Rising | TriggerMode::Falling | TriggerMode::Both => {
-                        adc.start_triggered_dma(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32, buf);
-                    }
+                TriggerMode::Rising | TriggerMode::Falling | TriggerMode::Both => {
+                    adc.start_triggered_dma(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32, buf);
                 }
             }
-        }
+        });
     }
 
     pub fn stop_capture() {
-        unsafe {
-            if let Some(adc) = (*(&raw mut RUST_ADC)).as_mut() {
-                adc.stop_capture();
-            }
-        }
+        RUST_ADC.try_with(|adc| adc.stop_capture());
         CAPTURE_STATE.store(CaptureState::Stopped as i32, Ordering::Release);
     }
 
     pub fn set_time_base(tb: TimeBase) {
         unsafe {
             DSO_CAPTURE_TIME_BASE = tb as i32;
-            let pin = CAPTURE_PIN.load(Ordering::Relaxed);
-            if let Some(adc) = (*(&raw mut RUST_ADC)).as_mut() {
-                adc.set_source(tb.sampling_fq(), pin, 0, 0, 0);
-            }
         }
+        let pin = CAPTURE_PIN.load(Ordering::Relaxed);
+        RUST_ADC.try_with(|adc| {
+            adc.set_source(tb.sampling_fq(), pin, 0, 0, 0);
+        });
     }
 
     pub fn get_time_base() -> TimeBase {

@@ -295,8 +295,9 @@ impl SingleButton {
     }
 }
 
-static mut BUTTONS: [SingleButton; NB_BUTTONS] = [const { SingleButton::new() }; NB_BUTTONS];
-static mut COUPLING_ADC: Option<SimpleAdc> = None;
+static BUTTONS: rs_rtos::sync_cell::SyncCell<[SingleButton; NB_BUTTONS]> =
+    rs_rtos::sync_cell::SyncCell::new([const { SingleButton::new() }; NB_BUTTONS]);
+static COUPLING_ADC: rust_esprit::LateSingleton<SimpleAdc> = rust_esprit::LateSingleton::empty();
 
 static ROTARY_STATE: AtomicU8 = AtomicU8::new(R_START);
 static ROTARY_COUNTER: AtomicI32 = AtomicI32::new(0);
@@ -345,13 +346,7 @@ unsafe extern "C" fn rotary_exti_cb(_pin: Pin, _cookie: *mut c_void) {
 }
 
 fn read_coupling_adc() -> DsoCoupling {
-    let raw = unsafe {
-        if let Some(adc) = (*(&raw const COUPLING_ADC)).as_ref() {
-            adc.read_raw()
-        } else {
-            2048
-        }
-    };
+    let raw = COUPLING_ADC.try_with(|adc| adc.read_raw()).unwrap_or(2048);
     RAW_COUPLING.store(raw, Ordering::Relaxed);
     DsoControl::coupling_from_raw(raw)
 }
@@ -394,8 +389,7 @@ extern "C" fn control_task_entry(_param: *mut c_void) {
         let val = snapshot();
 
         let mut changed = 0;
-        unsafe {
-            let buttons = &mut *(&raw mut BUTTONS);
+        BUTTONS.with(|buttons| {
             for i in (DsoButton::Rotary as usize)..=(DsoButton::Ok as usize) {
                 let button = &mut buttons[i];
                 if button.hold_off() {
@@ -407,7 +401,7 @@ extern "C" fn control_task_entry(_param: *mut c_void) {
                 button.integrate(pressed);
                 changed += button.run_machine(old_count);
             }
-        }
+        });
 
         if ROTARY_COUNTER.load(Ordering::Relaxed) != 0 {
             changed += 1;
@@ -462,9 +456,7 @@ impl DsoControl {
         // 4. Coupling sense on PA5 via ADC1 (long sample time for divider impedance)
         let adc = SimpleAdc::new(1, Pin::PA5 as u32);
         adc.set_smpt(7);
-        unsafe {
-            *(&raw mut COUPLING_ADC) = Some(adc);
-        }
+        COUPLING_ADC.init(adc);
         let initial_coupling = read_coupling_adc();
         COUPLING_STATE.store(initial_coupling as i32, Ordering::Release);
     }
@@ -506,43 +498,38 @@ impl DsoControl {
     }
 
     pub fn change_cb(new_cb: Option<ControlEventCb>) {
-        rust_esprit::critical_section(|| {
+        BUTTONS.with(|buttons| {
             Self::set_cb_raw(new_cb);
-            unsafe {
-                let buttons = &mut *(&raw mut BUTTONS);
-                for b in buttons.iter_mut() {
-                    b.reset();
-                }
+            for b in buttons.iter_mut() {
+                b.reset();
             }
             ROTARY_COUNTER.store(0, Ordering::Release);
         });
     }
 
     pub fn get_button_state(button: DsoButton) -> bool {
-        unsafe { (*(&raw const BUTTONS))[button as usize].pin_state.load(Ordering::Acquire) != 0 }
+        BUTTONS.with(|buttons| buttons[button as usize].pin_state.load(Ordering::Acquire) != 0)
     }
 
     pub fn purge_event() {
-        unsafe {
-            let buttons = &*(&raw const BUTTONS);
+        BUTTONS.with(|buttons| {
             for b in buttons.iter().take((DsoButton::Ok as usize) + 1) {
                 b.events.store(0, Ordering::Release);
             }
-        }
+        });
     }
 
     /// Return `0` if no button event is queued, otherwise `(event << 16) + button_idx`.
     pub fn get_q_button_event() -> i32 {
-        unsafe {
-            let buttons = &*(&raw const BUTTONS);
+        BUTTONS.with(|buttons| {
             for (i, b) in buttons.iter().enumerate().take((DsoButton::Ok as usize) + 1) {
                 let evt = b.events.swap(0, Ordering::AcqRel);
                 if evt != 0 {
                     return (evt << 16) + (i as i32);
                 }
             }
-        }
-        0
+            0
+        })
     }
 
     pub fn get_rotary_value() -> i32 {

@@ -1,6 +1,9 @@
 //! Rust implementation of `dso_settingMenu.cpp` & `dso_menuEngine.cpp` (`SettingMenu`).
+//!
+//! `MENU_WAKEUP` uses `LateSingleton<EventGroup>` backed by `EventGroup::uninit()` +
+//! `init_static()` (zero heap) and shared `&EventGroup` access via `.get()`.
 
-use rust_esprit::{EventGroup, Pin, delay_ms};
+use rust_esprit::{EventGroup, LateSingleton, Pin, delay_ms};
 
 use crate::dso_control::{
     DsoButton, DsoControl, DsoEvent, EVENT_LONG_PRESS, EVENT_SHORT_PRESS, dso_event_q,
@@ -11,22 +14,21 @@ use crate::test_signal::TestSignal;
 
 const MENU_EVT_BIT: u32 = 1 << 0;
 
-static mut MENU_WAKEUP: Option<EventGroup> = None;
+static MENU_WAKEUP: LateSingleton<EventGroup> = LateSingleton::empty();
 
-fn menu_wakeup() -> &'static mut EventGroup {
-    unsafe {
-        if (*(&raw const MENU_WAKEUP)).is_none() {
-            let mut g = EventGroup::new();
-            g.take_ownership();
-            *(&raw mut MENU_WAKEUP) = Some(g);
-        }
-        (*(&raw mut MENU_WAKEUP)).as_mut().unwrap_unchecked()
+fn menu_wakeup() -> &'static EventGroup {
+    if !MENU_WAKEUP.is_initialized() {
+        let mut g = EventGroup::uninit();
+        g.init_static();
+        g.take_ownership();
+        MENU_WAKEUP.init(g);
     }
+    MENU_WAKEUP.get()
 }
 
 fn menu_control_cb(evt: DsoEvent) {
     if evt == DsoEvent::Control {
-        menu_wakeup().set_events(MENU_EVT_BIT);
+        MENU_WAKEUP.get().set_events(MENU_EVT_BIT);
     }
 }
 

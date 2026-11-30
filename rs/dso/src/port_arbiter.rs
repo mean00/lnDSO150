@@ -5,10 +5,16 @@
 //! `PortArbiter` serializes access via a static FreeRTOS `BinarySemaphore` so
 //! key polling only reconfigures Port B while LCD `CS` is inactive (high), and
 //! restores the exact LCD GPIO configuration before releasing the lock.
+//!
+//! # Singleton Pattern
+//! `ARBITER` uses [`ConstSingleton<PortArbiterState>`] (0 bytes overhead). All
+//! cross-task accesses (`begin_input`/`end_input`, `begin_lcd`/`end_lcd`) hold
+//! `ARBITER_SEM` outside `ARBITER.with(...)`, guaranteeing mutual exclusion
+//! without holding a borrow across a blocking semaphore `take()`.
 
 use core::ptr::{read_volatile, write_volatile};
 use rs_rtos::sync::{BinarySemaphore, BinarySemaphoreStorage};
-use rust_esprit::time_us;
+use rust_esprit::{ConstSingleton, time_us};
 
 unsafe extern "C" {
     static mut lcdHasArbiter: bool;
@@ -129,7 +135,6 @@ impl PortArbiterState {
     }
 
     fn begin_input(&mut self) {
-        lock();
         wait_a_bit();
         (self.old_direction, self.old_direction2, self.old_input) = self.read_gpio();
         // Keep current upper Port B configuration/output bits (PB9 LCD reset,
@@ -149,11 +154,9 @@ impl PortArbiterState {
         let out_val = cur_val_upper | (self.old_input & 0x01FF);
         self.write_gpio(self.old_direction, out_dir1, out_val);
         wait_a_bit();
-        unlock();
     }
 
     fn begin_lcd(&mut self) {
-        lock();
         unsafe {
             lcdHasArbiter = true;
         }
@@ -165,7 +168,6 @@ impl PortArbiterState {
         unsafe {
             lcdHasArbiter = false;
         }
-        unlock();
         let elapsed = nw.wrapping_sub(self.old_time);
         if elapsed < 50_000 && elapsed > self.max_lockout {
             self.max_lockout = elapsed;
@@ -173,57 +175,56 @@ impl PortArbiterState {
     }
 }
 
-static mut ARBITER: PortArbiterState = PortArbiterState::new();
-
-#[inline(always)]
-fn arbiter() -> &'static mut PortArbiterState {
-    unsafe { &mut *(&raw mut ARBITER) }
-}
+static ARBITER: ConstSingleton<PortArbiterState> = ConstSingleton::new(PortArbiterState::new());
 
 pub struct PortArbiter;
 
 impl PortArbiter {
     pub fn init(port: i32) {
-        arbiter().init(port);
+        ARBITER.with(|a| a.init(port));
     }
 
     pub fn set_input_direction(v: u32, v2: u32) {
-        arbiter().set_input_direction(v, v2);
+        ARBITER.with(|a| a.set_input_direction(v, v2));
     }
 
     pub fn set_input_value(v: u32) {
-        arbiter().set_input_value(v);
+        ARBITER.with(|a| a.set_input_value(v));
     }
 
     pub fn current_direction(offset: usize) -> u32 {
-        arbiter().current_direction(offset)
+        ARBITER.with(|a| a.current_direction(offset))
     }
 
     pub fn current_value() -> u32 {
-        arbiter().current_value()
+        ARBITER.with(|a| a.current_value())
     }
 
     pub fn set_direction(offset: usize, val: u32) {
-        arbiter().set_direction(offset, val);
+        ARBITER.with(|a| a.set_direction(offset, val));
     }
 
     pub fn set_value(val: u32) {
-        arbiter().set_value(val);
+        ARBITER.with(|a| a.set_value(val));
     }
 
     pub fn begin_input() {
-        arbiter().begin_input();
+        lock();
+        ARBITER.with(|a| a.begin_input());
     }
 
     pub fn end_input() {
-        arbiter().end_input();
+        ARBITER.with(|a| a.end_input());
+        unlock();
     }
 
     pub fn begin_lcd() {
-        arbiter().begin_lcd();
+        lock();
+        ARBITER.with(|a| a.begin_lcd());
     }
 
     pub fn end_lcd() {
-        arbiter().end_lcd();
+        ARBITER.with(|a| a.end_lcd());
+        unlock();
     }
 }

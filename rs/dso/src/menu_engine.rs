@@ -3,7 +3,7 @@
 use ili9341::ili9341::{FontFamily, Ili9341};
 
 use crate::dso_display_const::*;
-use crate::dso_tft::with_rust_tft;
+use crate::dso_tft::with_tft;
 
 pub struct MenuEngine;
 
@@ -105,11 +105,11 @@ impl MenuEngine {
     }
 
     pub fn clear_screen() {
-        with_rust_tft(|tft| tft.fill_screen(BG_MAIN));
+        with_tft(|tft| tft.fill_screen(BG_MAIN));
     }
 
     pub fn clear_body() {
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             tft.square(
                 BG_MAIN,
                 0,
@@ -121,7 +121,7 @@ impl MenuEngine {
     }
 
     pub fn print_header(title: &str, breadcrumb: &str) {
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             tft.square(BG_BAR, 0, 0, SCREEN_W, MENU_HEADER_H);
             tft.hline(0, MENU_HEADER_H, SCREEN_W, BORDER_SUBTLE);
             tft.square(
@@ -153,7 +153,7 @@ impl MenuEngine {
     }
 
     pub fn print_footer() {
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             let footer_y = BAR_Y - 3;
             tft.square(BG_BAR, 0, footer_y, SCREEN_W, SCREEN_H - footer_y);
             tft.hline(0, footer_y, SCREEN_W, BORDER_SUBTLE);
@@ -183,7 +183,7 @@ impl MenuEngine {
         chevron: bool,
         active: bool,
     ) {
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             let Some((y, bg)) = draw_row_box(tft, line, selected) else {
                 return;
             };
@@ -240,7 +240,7 @@ impl MenuEngine {
     }
 
     pub fn print_prefix(onoff: bool, line: isize, _text: &str) {
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             if line < 0 {
                 return;
             }
@@ -278,7 +278,7 @@ impl MenuEngine {
         if rows.is_empty() {
             return;
         }
-        with_rust_tft(|tft| {
+        with_tft(|tft| {
             tft.fill_round_rect(
                 MENU_ROW_X,
                 MENU_INFO_CARD_Y,
