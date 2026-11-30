@@ -9,6 +9,7 @@ edition = "2024"
 std = []
 usb = []
 font_2bpp = []
+rotary_full_step = []
 
 [dependencies]
 cty = "0.2.2"

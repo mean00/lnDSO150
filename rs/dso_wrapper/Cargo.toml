@@ -5,6 +5,7 @@ edition.workspace = true
 
 [features]
 font_2bpp = ["dso/font_2bpp"]
+rotary_full_step = ["dso/rotary_full_step"]
 
 [dependencies]
 dso = { path="../dso"}

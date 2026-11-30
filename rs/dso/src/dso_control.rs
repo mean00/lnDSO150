@@ -139,32 +139,69 @@ pub const AMP_MAPPING: [u8; 16] = [
     3,
 ];
 
-// --- Ben Buxton half-step rotary state machine (`src/dso_control_internal.h`) ---
+// --- Ben Buxton rotary state machine (`src/dso_control_internal.h`) ---
 const DIR_CW: u8 = 0x10;
 const DIR_CCW: u8 = 0x20;
 const DIR_MASK: u8 = DIR_CW | DIR_CCW;
 
-const R_START: u8 = 0x0;
-const R_CCW_BEGIN: u8 = 0x1;
-const R_CW_BEGIN: u8 = 0x2;
-const R_START_M: u8 = 0x3;
-const R_CW_BEGIN_M: u8 = 0x4;
-const R_CCW_BEGIN_M: u8 = 0x5;
+#[cfg(feature = "rotary_full_step")]
+mod rotary_table {
+    use super::{DIR_CCW, DIR_CW};
 
-const TTABLE: [[u8; 4]; 6] = [
-    // R_START (00)
-    [R_START_M, R_CW_BEGIN, R_CCW_BEGIN, R_START],
-    // R_CCW_BEGIN
-    [R_START_M | DIR_CCW, R_START, R_CCW_BEGIN, R_START],
-    // R_CW_BEGIN
-    [R_START_M | DIR_CW, R_CW_BEGIN, R_START, R_START],
-    // R_START_M (11)
-    [R_START_M, R_CCW_BEGIN_M, R_CW_BEGIN_M, R_START],
-    // R_CW_BEGIN_M
-    [R_START_M, R_START_M, R_CW_BEGIN_M, R_START | DIR_CW],
-    // R_CCW_BEGIN_M
-    [R_START_M, R_CCW_BEGIN_M, R_START_M, R_START | DIR_CCW],
-];
+    pub const R_START: u8 = 0x0;
+    const R_CW_FINAL: u8 = 0x1;
+    const R_CW_BEGIN: u8 = 0x2;
+    const R_CW_NEXT: u8 = 0x3;
+    const R_CCW_BEGIN: u8 = 0x4;
+    const R_CCW_FINAL: u8 = 0x5;
+    const R_CCW_NEXT: u8 = 0x6;
+
+    pub const TTABLE: [[u8; 4]; 7] = [
+        // R_START
+        [R_START, R_CW_BEGIN, R_CCW_BEGIN, R_START],
+        // R_CW_FINAL
+        [R_CW_NEXT, R_START, R_CW_FINAL, R_START | DIR_CW],
+        // R_CW_BEGIN
+        [R_CW_NEXT, R_CW_BEGIN, R_START, R_START],
+        // R_CW_NEXT
+        [R_CW_NEXT, R_CW_BEGIN, R_CW_FINAL, R_START],
+        // R_CCW_BEGIN
+        [R_CCW_NEXT, R_START, R_CCW_BEGIN, R_START],
+        // R_CCW_FINAL
+        [R_CCW_NEXT, R_CCW_FINAL, R_START, R_START | DIR_CCW],
+        // R_CCW_NEXT
+        [R_CCW_NEXT, R_CCW_FINAL, R_CCW_BEGIN, R_START],
+    ];
+}
+
+#[cfg(not(feature = "rotary_full_step"))]
+mod rotary_table {
+    use super::{DIR_CCW, DIR_CW};
+
+    pub const R_START: u8 = 0x0;
+    const R_CCW_BEGIN: u8 = 0x1;
+    const R_CW_BEGIN: u8 = 0x2;
+    const R_START_M: u8 = 0x3;
+    const R_CW_BEGIN_M: u8 = 0x4;
+    const R_CCW_BEGIN_M: u8 = 0x5;
+
+    pub const TTABLE: [[u8; 4]; 6] = [
+        // R_START (00)
+        [R_START_M, R_CW_BEGIN, R_CCW_BEGIN, R_START],
+        // R_CCW_BEGIN
+        [R_START_M | DIR_CCW, R_START, R_CCW_BEGIN, R_START],
+        // R_CW_BEGIN
+        [R_START_M | DIR_CW, R_CW_BEGIN, R_START, R_START],
+        // R_START_M (11)
+        [R_START_M, R_CCW_BEGIN_M, R_CW_BEGIN_M, R_START],
+        // R_CW_BEGIN_M
+        [R_START_M, R_START_M, R_CW_BEGIN_M, R_START | DIR_CW],
+        // R_CCW_BEGIN_M
+        [R_START_M, R_CCW_BEGIN_M, R_START_M, R_START | DIR_CCW],
+    ];
+}
+
+use rotary_table::{R_START, TTABLE};
 
 // --- Kuhn integrator + button state machine (`src/dso_singleButton.h`) ---
 struct SingleButton {

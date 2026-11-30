@@ -5,13 +5,10 @@ use rust_esprit::{EventGroup, Pin, delay_ms};
 use crate::dso_control::{
     DsoButton, DsoControl, DsoEvent, EVENT_LONG_PRESS, EVENT_SHORT_PRESS, dso_event_q,
 };
-use crate::dso_gfx::{DsoGfx, DsoGfxNative};
-use crate::dso_tft::with_rust_tft;
+use crate::dso_gfx::DsoGfx;
 use crate::menu_engine::MenuEngine;
 use crate::test_signal::TestSignal;
 
-const ILI_BLACK: i32 = 0x0000;
-const ILI_WHITE: u16 = 0xFFFF;
 const MENU_EVT_BIT: u32 = 1 << 0;
 
 static mut MENU_WAKEUP: Option<EventGroup> = None;
@@ -33,22 +30,111 @@ fn menu_control_cb(evt: DsoEvent) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageId {
+    Top,
+    TestSignal,
+    Amplitude,
+    Frequency,
+    Control,
+    Info,
+}
+
 #[derive(Clone, Copy)]
 enum MenuAction {
-    SubAmplitude,
-    SubFrequency,
-    SubTestSignal,
-    SubControl,
-    SubInfo,
+    Sub(PageId),
     SetAmplitude(bool),
     SetFrequency(i32),
     SetInverted(bool),
-    InfoLine(&'static str, &'static str),
 }
 
 struct MenuRow {
     label: &'static str,
     action: MenuAction,
+}
+
+const TOP_ROWS: [MenuRow; 3] = [
+    MenuRow {
+        label: "Test signal",
+        action: MenuAction::Sub(PageId::TestSignal),
+    },
+    MenuRow {
+        label: "Control",
+        action: MenuAction::Sub(PageId::Control),
+    },
+    MenuRow {
+        label: "Info",
+        action: MenuAction::Sub(PageId::Info),
+    },
+];
+
+const SIGNAL_ROWS: [MenuRow; 2] = [
+    MenuRow {
+        label: "Amplitude",
+        action: MenuAction::Sub(PageId::Amplitude),
+    },
+    MenuRow {
+        label: "Frequency",
+        action: MenuAction::Sub(PageId::Frequency),
+    },
+];
+
+const AMP_ROWS: [MenuRow; 2] = [
+    MenuRow {
+        label: "3.3v",
+        action: MenuAction::SetAmplitude(true),
+    },
+    MenuRow {
+        label: "100mv",
+        action: MenuAction::SetAmplitude(false),
+    },
+];
+
+const FQ_ROWS: [MenuRow; 4] = [
+    MenuRow {
+        label: "100 Hz",
+        action: MenuAction::SetFrequency(100),
+    },
+    MenuRow {
+        label: "1 kHz",
+        action: MenuAction::SetFrequency(1_000),
+    },
+    MenuRow {
+        label: "10 kHz",
+        action: MenuAction::SetFrequency(10_000),
+    },
+    MenuRow {
+        label: "50 kHz",
+        action: MenuAction::SetFrequency(50_000),
+    },
+];
+
+const CTRL_ROWS: [MenuRow; 2] = [
+    MenuRow {
+        label: "Clockwise",
+        action: MenuAction::SetInverted(false),
+    },
+    MenuRow {
+        label: "CounterClock",
+        action: MenuAction::SetInverted(true),
+    },
+];
+
+const INFO_PAIRS: [(&str, &str); 3] = [
+    ("MCU", "GD32F303"),
+    ("Firmware", "0.6 rs"),
+    ("Display", "ILI9341"),
+];
+
+fn page_info(page: PageId) -> (&'static str, &'static str, &'static [MenuRow]) {
+    match page {
+        PageId::Top => ("Main Menu", "MENU", &TOP_ROWS),
+        PageId::TestSignal => ("Test Signal", "Main Menu", &SIGNAL_ROWS),
+        PageId::Amplitude => ("Amplitude", "Test Signal", &AMP_ROWS),
+        PageId::Frequency => ("Frequency", "Test Signal", &FQ_ROWS),
+        PageId::Control => ("Control", "Main Menu", &CTRL_ROWS),
+        PageId::Info => ("Information", "About", &[]),
+    }
 }
 
 fn is_marked(action: MenuAction) -> bool {
@@ -60,41 +146,54 @@ fn is_marked(action: MenuAction) -> bool {
     }
 }
 
-fn draw_row(row: &MenuRow, idx: isize, selected: bool) {
-    if let MenuAction::InfoLine(prefix, val) = row.action {
-        with_rust_tft(|tft| {
-            use ili9341::ili9341::FontFamily;
-            tft.set_text_color(ILI_WHITE, 0x0000);
-            DsoGfxNative::new(tft).printxy(6, 1 + idx, prefix);
-            tft.set_font_size(FontFamily::SmallFont);
-            DsoGfxNative::new(tft).printxy(12, 1 + idx, val);
-            tft.set_font_size(FontFamily::BigFont);
-        });
-        return;
-    }
-    MenuEngine::print_menu_entry(selected, idx, row.label);
-    if is_marked(row.action) {
-        MenuEngine::print_prefix(selected, idx, "v");
+fn row_right_value(action: MenuAction) -> Option<&'static str> {
+    match action {
+        MenuAction::Sub(PageId::TestSignal) | MenuAction::Sub(PageId::Frequency) => {
+            Some(SettingMenu::test_signal_fq_text())
+        }
+        MenuAction::Sub(PageId::Amplitude) => Some(SettingMenu::test_signal_amp_text()),
+        MenuAction::Sub(PageId::Control) => {
+            Some(if DsoControl::inverted() { "CCW" } else { "CW" })
+        }
+        _ => None,
     }
 }
 
-fn redraw_page(title: &str, rows: &[MenuRow], current: usize) {
-    DsoGfx::clear_body(ILI_BLACK);
-    MenuEngine::print_menu_title(title);
+fn draw_row(row: &MenuRow, idx: isize, selected: bool) {
+    MenuEngine::print_entry(
+        selected,
+        idx,
+        row.label,
+        row_right_value(row.action),
+        matches!(row.action, MenuAction::Sub(_)),
+        is_marked(row.action),
+    );
+}
+
+#[inline(never)]
+fn redraw_page(page: PageId, current: usize) {
+    let (title, breadcrumb, rows) = page_info(page);
+    MenuEngine::clear_body();
+    MenuEngine::print_header(title, breadcrumb);
+    if page == PageId::Info {
+        MenuEngine::draw_info_card(&INFO_PAIRS);
+        return;
+    }
     for (i, row) in rows.iter().enumerate() {
         draw_row(row, i as isize, i == current);
     }
 }
 
-fn run_page(title: &str, rows: &[MenuRow]) {
-    if rows.is_empty() {
-        return;
-    }
-    let mut current: usize = 0;
-    redraw_page(title, rows, current);
+fn run_menu() {
+    let mut stack: [(PageId, usize); 4] = [(PageId::Top, 0); 4];
+    let mut depth: usize = 1;
+    redraw_page(PageId::Top, 0);
 
     loop {
         let _ = menu_wakeup().wait_events(MENU_EVT_BIT, 200);
+        let (page, current) = stack[depth - 1];
+        let (_, _, rows) = page_info(page);
+        let mut need_redraw = false;
 
         loop {
             let event = DsoControl::get_q_button_event();
@@ -104,115 +203,53 @@ fn run_page(title: &str, rows: &[MenuRow]) {
             if event == dso_event_q(DsoButton::Ok, EVENT_SHORT_PRESS)
                 || event == dso_event_q(DsoButton::Rotary, EVENT_LONG_PRESS)
             {
-                return;
+                depth -= 1;
+                if depth == 0 {
+                    return;
+                }
+                need_redraw = true;
+                break;
             }
-            if event == dso_event_q(DsoButton::Rotary, EVENT_SHORT_PRESS) {
-                match rows[current].action {
-                    MenuAction::SubTestSignal => {
-                        const SIGNAL_ROWS: [MenuRow; 2] = [
-                            MenuRow {
-                                label: "Amplitude",
-                                action: MenuAction::SubAmplitude,
-                            },
-                            MenuRow {
-                                label: "Frequency",
-                                action: MenuAction::SubFrequency,
-                            },
-                        ];
-                        run_page("Test Signal", &SIGNAL_ROWS);
-                        redraw_page(title, rows, current);
-                    }
-                    MenuAction::SubAmplitude => {
-                        const AMP_ROWS: [MenuRow; 2] = [
-                            MenuRow {
-                                label: "3.3v",
-                                action: MenuAction::SetAmplitude(true),
-                            },
-                            MenuRow {
-                                label: "100mv",
-                                action: MenuAction::SetAmplitude(false),
-                            },
-                        ];
-                        run_page("Amplitude", &AMP_ROWS);
-                        redraw_page(title, rows, current);
-                    }
-                    MenuAction::SubFrequency => {
-                        const FQ_ROWS: [MenuRow; 4] = [
-                            MenuRow {
-                                label: "100 Hz",
-                                action: MenuAction::SetFrequency(100),
-                            },
-                            MenuRow {
-                                label: "1 kHz",
-                                action: MenuAction::SetFrequency(1_000),
-                            },
-                            MenuRow {
-                                label: "10 kHz",
-                                action: MenuAction::SetFrequency(10_000),
-                            },
-                            MenuRow {
-                                label: "50 kHz",
-                                action: MenuAction::SetFrequency(50_000),
-                            },
-                        ];
-                        run_page("Frequency", &FQ_ROWS);
-                        redraw_page(title, rows, current);
-                    }
-                    MenuAction::SubControl => {
-                        const CTRL_ROWS: [MenuRow; 2] = [
-                            MenuRow {
-                                label: "Clockwise",
-                                action: MenuAction::SetInverted(false),
-                            },
-                            MenuRow {
-                                label: "CounterClock",
-                                action: MenuAction::SetInverted(true),
-                            },
-                        ];
-                        run_page("Control", &CTRL_ROWS);
-                        redraw_page(title, rows, current);
-                    }
-                    MenuAction::SubInfo => {
-                        const INFO_ROWS: [MenuRow; 3] = [
-                            MenuRow {
-                                label: "MC",
-                                action: MenuAction::InfoLine("MC", "GD32F303 (Rust)"),
-                            },
-                            MenuRow {
-                                label: "SW",
-                                action: MenuAction::InfoLine("SW", "0.6 rs"),
-                            },
-                            MenuRow {
-                                label: "SC",
-                                action: MenuAction::InfoLine("SC", "ILI9341"),
-                            },
-                        ];
-                        run_page("Information", &INFO_ROWS);
-                        redraw_page(title, rows, current);
+            if event == dso_event_q(DsoButton::Rotary, EVENT_SHORT_PRESS) && !rows.is_empty() {
+                let cur = stack[depth - 1].1;
+                match rows[cur].action {
+                    MenuAction::Sub(next_page) => {
+                        if depth < stack.len() {
+                            stack[depth] = (next_page, 0);
+                            depth += 1;
+                            need_redraw = true;
+                            break;
+                        }
                     }
                     MenuAction::SetAmplitude(large) => {
                         TestSignal::set_amplitude(Pin::PB12 as u32, large);
-                        redraw_page(title, rows, current);
+                        need_redraw = true;
                     }
                     MenuAction::SetFrequency(fq) => {
                         TestSignal::set_frequency(fq);
-                        redraw_page(title, rows, current);
+                        need_redraw = true;
                     }
                     MenuAction::SetInverted(inv) => {
                         DsoControl::set_inverted(inv);
-                        redraw_page(title, rows, current);
+                        need_redraw = true;
                     }
-                    MenuAction::InfoLine(_, _) => {}
                 }
             }
         }
 
+        if need_redraw {
+            let (p, c) = stack[depth - 1];
+            redraw_page(p, c);
+            continue;
+        }
+
         let inc = DsoControl::get_rotary_value();
-        if inc != 0 {
+        if inc != 0 && !rows.is_empty() {
             draw_row(&rows[current], current as isize, false);
             let n = rows.len() as i32;
-            current = (current as i32 + inc).rem_euclid(n) as usize;
-            draw_row(&rows[current], current as isize, true);
+            let next = (current as i32 + inc).rem_euclid(n) as usize;
+            stack[depth - 1].1 = next;
+            draw_row(&rows[next], next as isize, true);
         }
     }
 }
@@ -222,9 +259,7 @@ pub struct SettingMenu;
 impl SettingMenu {
     pub fn run() {
         let _ = menu_wakeup();
-        DsoGfx::clear(ILI_BLACK);
-        DsoGfx::set_big_font(true);
-        MenuEngine::print_back_hint();
+        MenuEngine::begin_run();
 
         let old_cb = DsoControl::get_cb();
         while DsoControl::get_button_state(DsoButton::Rotary) {
@@ -233,21 +268,7 @@ impl SettingMenu {
         DsoControl::change_cb(Some(menu_control_cb));
         DsoControl::purge_event();
 
-        const TOP_ROWS: [MenuRow; 3] = [
-            MenuRow {
-                label: "Test signal",
-                action: MenuAction::SubTestSignal,
-            },
-            MenuRow {
-                label: "Control",
-                action: MenuAction::SubControl,
-            },
-            MenuRow {
-                label: "Info",
-                action: MenuAction::SubInfo,
-            },
-        ];
-        run_page("Main Menu", &TOP_ROWS);
+        run_menu();
 
         DsoControl::change_cb(old_cb);
     }
@@ -265,7 +286,7 @@ impl SettingMenu {
             100 => "100 Hz",
             1000 => "1 kHz",
             10000 => "10 kHz",
-            _ => "100 kHz",
+            _ => "50 kHz",
         }
     }
 

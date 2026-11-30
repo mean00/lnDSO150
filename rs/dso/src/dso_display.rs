@@ -224,7 +224,7 @@ impl DSODisplay {
         t.vline(DSO_INFO_START_COLUMN, 0, BG_STATS_HEIGHT, BORDER_SUBTLE);
 
         // Bottom control bar background + 1px top divider
-        t.square(BG_BAR, 0, BAR_Y - 3, SCREEN_W, BAR_HEIGHT);
+        t.square(BG_BAR, 0, BAR_Y - 3, SCREEN_W, SCREEN_H - (BAR_Y - 3));
         t.hline(0, BAR_Y - 3, SCREEN_W, BORDER_SUBTLE);
 
         Self::draw_info_header(MIN_ROW, "MnMx");
