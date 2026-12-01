@@ -52,6 +52,62 @@ fn print_right_clamped(
     start_x
 }
 
+fn markup_rendered_width(tft: &mut Ili9341<'_>, text: &str) -> usize {
+    let mut width = 0usize;
+    let mut chars = 0usize;
+    for seg in text.split('@') {
+        if !seg.is_empty() {
+            width += tft.string_length(seg);
+            chars += seg.chars().count();
+        }
+    }
+    width + chars.saturating_sub(1)
+}
+
+fn print_markup_at(tft: &mut Ili9341<'_>, mut x: usize, y: usize, mut text: &str, fg: u16, bg: u16) {
+    let mut inverted = false;
+    tft.set_text_color(fg, bg);
+    while let Some(pos) = text.find('@') {
+        if pos > 0 {
+            let seg = &text[..pos];
+            tft.print(x, y, seg);
+            x += tft.string_length(seg) + seg.chars().count();
+        }
+        text = &text[pos + 1..];
+        inverted = !inverted;
+        if inverted {
+            tft.set_text_color(bg, fg);
+        } else {
+            tft.set_text_color(fg, bg);
+        }
+    }
+    if !text.is_empty() {
+        tft.print(x, y, text);
+    }
+    tft.set_text_color(fg, bg);
+}
+
+fn draw_card_frame_on(tft: &mut Ili9341<'_>) {
+    tft.fill_round_rect(
+        MENU_ROW_X,
+        MENU_INFO_CARD_Y,
+        MENU_ROW_W,
+        MENU_INFO_CARD_H,
+        MENU_INFO_CARD_RADIUS,
+        BG_MAIN,
+        BORDER_SUBTLE,
+    );
+    tft.fill_round_rect(
+        MENU_ROW_X + 1,
+        MENU_INFO_CARD_Y + 1,
+        MENU_ROW_W - 2,
+        MENU_INFO_CARD_H - 2,
+        MENU_INFO_CARD_RADIUS.saturating_sub(1),
+        BORDER_SUBTLE,
+        BG_PANEL,
+    );
+}
+
 fn draw_row_box(tft: &mut Ili9341<'_>, line: isize, selected: bool) -> Option<(usize, u16)> {
     if line < 0 {
         return None;
@@ -175,6 +231,86 @@ impl MenuEngine {
         Self::print_footer();
     }
 
+    pub fn clear_footer() {
+        with_tft(|tft| {
+            let footer_y = BAR_Y - 3;
+            tft.square(BG_BAR, 0, footer_y, SCREEN_W, SCREEN_H - footer_y);
+            tft.hline(0, footer_y, SCREEN_W, BORDER_SUBTLE);
+        });
+    }
+
+    pub fn print_footer_markup(text: &str) {
+        with_tft(|tft| {
+            let footer_y = BAR_Y - 3;
+            tft.square(BG_BAR, 0, footer_y, SCREEN_W, SCREEN_H - footer_y);
+            tft.hline(0, footer_y, SCREEN_W, BORDER_SUBTLE);
+            tft.set_font_size(FontFamily::SmallFont);
+            let w = markup_rendered_width(tft, text);
+            let x = SCREEN_W.saturating_sub(w) / 2;
+            print_markup_at(tft, x, PILL_Y + 15, text, TEXT_MUTED, BG_BAR);
+        });
+    }
+
+    pub fn draw_card_frame() {
+        with_tft(draw_card_frame_on);
+    }
+
+    pub fn print_card_line_centered(y_offset: usize, text: &str, fg: u16, bg: u16, medium: bool) {
+        with_tft(|tft| {
+            let font = if medium {
+                FontFamily::MediumFont
+            } else {
+                FontFamily::SmallFont
+            };
+            tft.set_font_size(font);
+            let band_h = if medium { 24 } else { 18 };
+            let baseline_y = MENU_INFO_CARD_Y + y_offset;
+            let clear_y = baseline_y.saturating_sub(band_h - 4);
+            tft.square(BG_PANEL, MENU_ROW_X + 6, clear_y, MENU_ROW_W - 12, band_h);
+
+            let w = markup_rendered_width(tft, text);
+            let x = MENU_ROW_X + MENU_ROW_W.saturating_sub(w) / 2;
+            if bg != BG_PANEL {
+                let pad_x = 6usize;
+                let pill_x = x.saturating_sub(pad_x);
+                let pill_w = (w + pad_x * 2).min(MENU_ROW_W - 16);
+                tft.fill_round_rect(pill_x, clear_y, pill_w, band_h, 4, BG_PANEL, bg);
+            }
+            print_markup_at(tft, x, baseline_y, text, fg, bg);
+        });
+    }
+
+    pub fn print_card_kv(row_idx: usize, total_rows: usize, key: &str, val: &str) {
+        if total_rows == 0 || row_idx >= total_rows {
+            return;
+        }
+        with_tft(|tft| {
+            let row_h = MENU_INFO_CARD_H / total_rows;
+            let ry = MENU_INFO_CARD_Y + row_idx * row_h;
+            if row_idx > 0 {
+                tft.hline(MENU_ROW_X + 12, ry, MENU_ROW_W - 24, BORDER_SUBTLE);
+            }
+            let text_y = ry + row_h / 2 + 5;
+            let key_x = MENU_ROW_X + 16;
+            let val_right = MENU_ROW_X + MENU_ROW_W - 16;
+
+            tft.square(
+                BG_PANEL,
+                MENU_ROW_X + 8,
+                ry + 2,
+                MENU_ROW_W - 16,
+                row_h.saturating_sub(4),
+            );
+            tft.set_font_size(FontFamily::SmallFont);
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+            let val_x = print_right_clamped(tft, val_right, text_y, val, 145);
+
+            tft.set_text_color(TEXT_MUTED, BG_PANEL);
+            let max_key_w = val_x.saturating_sub(key_x + 10);
+            print_clamped(tft, key_x, text_y, key, max_key_w);
+        });
+    }
+
     pub fn print_entry(
         selected: bool,
         line: isize,
@@ -279,24 +415,7 @@ impl MenuEngine {
             return;
         }
         with_tft(|tft| {
-            tft.fill_round_rect(
-                MENU_ROW_X,
-                MENU_INFO_CARD_Y,
-                MENU_ROW_W,
-                MENU_INFO_CARD_H,
-                MENU_INFO_CARD_RADIUS,
-                BG_MAIN,
-                BORDER_SUBTLE,
-            );
-            tft.fill_round_rect(
-                MENU_ROW_X + 1,
-                MENU_INFO_CARD_Y + 1,
-                MENU_ROW_W - 2,
-                MENU_INFO_CARD_H - 2,
-                MENU_INFO_CARD_RADIUS.saturating_sub(1),
-                BORDER_SUBTLE,
-                BG_PANEL,
-            );
+            draw_card_frame_on(tft);
 
             let row_h = MENU_INFO_CARD_H / rows.len();
             let key_x = MENU_ROW_X + 16;

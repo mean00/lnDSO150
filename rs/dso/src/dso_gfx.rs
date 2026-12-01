@@ -13,6 +13,7 @@
 
 use ili9341::ili9341::{FontFamily, Ili9341};
 
+use crate::dso_display_const::{BG_BAR, BORDER_SUBTLE, TEXT_MUTED};
 use crate::dso_tft::with_tft;
 
 const FONT_SIZE_X: isize = 14;
@@ -88,32 +89,49 @@ fn subtitle_on(tft: &mut Ili9341<'_>, title: &str) {
     tft.set_text_color(ILI_WHITE, ILI_BLACK);
 }
 
-fn bottom_line_on(tft: &mut Ili9341<'_>, text: &str) {
-    tft.square(ILI_BLACK, 0, 240 - FONT_SIZE_Y as usize, 320, FONT_SIZE_Y as usize);
-    tft.set_text_color(ILI_WHITE, ILI_BLACK);
-    center_on(tft, text, -1);
+fn markup_width(tft: &mut Ili9341<'_>, text: &str) -> usize {
+    let mut width = 0usize;
+    let mut chars = 0usize;
+    for seg in text.split('@') {
+        if !seg.is_empty() {
+            width += tft.string_length(seg);
+            chars += seg.chars().count();
+        }
+    }
+    width + chars.saturating_sub(1)
 }
 
-fn markup_on(tft: &mut Ili9341<'_>, mut text: &str) {
+fn markup_on(tft: &mut Ili9341<'_>, mut x: usize, y: usize, mut text: &str, fg: u16, bg: u16) {
     let mut inverted = false;
+    tft.set_text_color(fg, bg);
     while let Some(pos) = text.find('@') {
         if pos > 0 {
-            for c in text[..pos].chars() {
-                tft.write_char(c);
-            }
+            let seg = &text[..pos];
+            tft.print(x, y, seg);
+            x += tft.string_length(seg) + seg.chars().count();
         }
         text = &text[pos + 1..];
         inverted = !inverted;
         if inverted {
-            tft.set_text_color(ILI_BLACK, ILI_WHITE);
+            tft.set_text_color(bg, fg);
         } else {
-            tft.set_text_color(ILI_WHITE, ILI_BLACK);
+            tft.set_text_color(fg, bg);
         }
     }
-    for c in text.chars() {
-        tft.write_char(c);
+    if !text.is_empty() {
+        tft.print(x, y, text);
     }
-    tft.set_text_color(ILI_WHITE, ILI_BLACK);
+    tft.set_text_color(fg, bg);
+}
+
+fn bottom_line_on(tft: &mut Ili9341<'_>, text: &str) {
+    let footer_y = 216;
+    tft.square(BG_BAR, 0, footer_y, 320, 240 - footer_y);
+    tft.hline(0, footer_y, 320, BORDER_SUBTLE);
+    tft.set_font_size(FontFamily::SmallFont);
+    let w = markup_width(tft, text);
+    let x = (320usize.saturating_sub(w)) / 2;
+    markup_on(tft, x, 234, text, TEXT_MUTED, BG_BAR);
 }
 
 pub struct DsoGfx;
@@ -177,7 +195,11 @@ impl DsoGfx {
     }
 
     pub fn markup(text: &str) {
-        with_tft(|tft| markup_on(tft, text));
+        with_tft(|tft| {
+            let w = markup_width(tft, text);
+            let x = (320usize.saturating_sub(w)) / 2;
+            markup_on(tft, x, 120, text, ILI_WHITE, ILI_BLACK);
+        });
     }
 
     pub fn printxy(x: i32, y: i32, text: &str) {

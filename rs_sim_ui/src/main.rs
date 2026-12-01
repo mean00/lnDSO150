@@ -14,6 +14,7 @@
 use macroquad::prelude::*;
 
 pub mod auto_setup;
+pub mod calibrate;
 pub mod capture_state;
 pub mod dso_capture;
 pub mod dso_control;

@@ -30,6 +30,7 @@ OPTION(USE_FNIRSI_BUTTON        "Use FNIRSI button layout"                      
 OPTION(SIMPLER_ILI9341_2BPP_SUPPORT "Use grey colors"                               FALSE)
 OPTION(SIMPLER_ILI9341_FONT_COMPRESSION  "Use font compression"                     FALSE )
 OPTION(USE_RUST                  "Use rust "                                        TRUE )
+OPTION(USE_SHOW_FPS              "Display live FPS above coupling pill"             TRUE )
 
 set(LN_USB_NB_CDC  1 CACHE INTERNAL "")
 set(LN_USB_NB_HID  0 CACHE INTERNAL "")
@@ -238,6 +239,7 @@ SUMMARY(USE_SMALLFOOTPRINT       "Build for 64k flash targets"                  
 SUMMARY(USE_FNIRSI_BUTTON        "Use FNIRSI button layout"                        )
 SUMMARY(SIMPLER_ILI9341_2BPP_SUPPORT "Use grey colors"                             )
 SUMMARY(SIMPLER_ILI9341_FONT_COMPRESSION  "Use font compression"                   )
+SUMMARY(USE_SHOW_FPS             "Display live FPS counter"                        )
 
 
 # Summary

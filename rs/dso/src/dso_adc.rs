@@ -246,7 +246,7 @@ impl RsDsoAdc {
         }
     }
 
-    fn measure_vcc_mv(regs: &mut AdcRegisters) -> f32 {
+    fn measure_vref_and_vcc(regs: &mut AdcRegisters) -> (u32, f32) {
         write_reg(&mut regs.ctl1, 0);
         set_channel_sample_time(regs, ADC_VREFINT_CHANNEL, ADC_SAMPT_239_5);
         write_reg(&mut regs.rsq0, 0);
@@ -273,15 +273,68 @@ impl RsDsoAdc {
 
         write_reg(&mut regs.ctl1, ADC_CTL1_ETSRC_SWSTART | ADC_CTL1_ETERC);
 
+        let raw_avg = sum / NB_VCC_AVERAGES;
         if sum == 0 {
-            return NOMINAL_VCC_MV;
+            return (0, NOMINAL_VCC_MV);
         }
         let vcc = (VREFINT_MV * ADC_MAX_COUNTS_F32 * (NB_VCC_AVERAGES as f32)) / (sum as f32);
-        if (MIN_VALID_VCC_MV..=MAX_VALID_VCC_MV).contains(&vcc) {
+        let clamped = if (MIN_VALID_VCC_MV..=MAX_VALID_VCC_MV).contains(&vcc) {
             vcc
         } else {
             NOMINAL_VCC_MV
+        };
+        (raw_avg, clamped)
+    }
+
+    fn measure_vcc_mv(regs: &mut AdcRegisters) -> f32 {
+        Self::measure_vref_and_vcc(regs).1
+    }
+
+    pub fn read_vref_and_vcc_mv(&mut self) -> (u32, f32) {
+        self.stop_capture();
+        let regs = adc_regs_mut(self.instance);
+        let (raw, vcc_mv) = Self::measure_vref_and_vcc(regs);
+        self.vcc_mv = vcc_mv;
+        (raw, vcc_mv)
+    }
+
+    pub fn read_pin_samples(&mut self, pin: u32, out: &mut [u16]) -> bool {
+        if out.is_empty() {
+            return true;
         }
+        self.stop_capture();
+        if let Some(p) = Pin::from_number(pin) {
+            rs_gpio_bluepill::set_mode(p, Mode::AdcMode, 0);
+        }
+        let ch = pin_to_adc_channel(pin);
+        let regs = adc_regs_mut(self.instance);
+
+        write_reg(&mut regs.ctl1, 0);
+        let mut ctl0 = read_reg(&regs.ctl0);
+        ctl0 &= !(ADC_CTL0_SM | ADC_CTL0_DISRC | ADC_CTL0_WDSC | ADC_CTL0_WDEIE | ADC_CTL0_RWDEN);
+        write_reg(&mut regs.ctl0, ctl0);
+        write_reg(&mut regs.ovsampctl, 0);
+        write_reg(&mut regs.rsq0, 0);
+        write_reg(&mut regs.rsq1, 0);
+        write_reg(&mut regs.rsq2, ch);
+        set_channel_sample_time(regs, ch, ADC_SAMPT_239_5);
+
+        let base_ctl1 = ADC_CTL1_ETSRC_SWSTART | ADC_CTL1_ETERC | ADC_CTL1_ADCON;
+        write_reg(&mut regs.ctl1, base_ctl1);
+        spin_nops(ADC_CALIB_STAB_NOPS);
+
+        for slot in out.iter_mut() {
+            write_reg(&mut regs.stat, 0);
+            write_reg(&mut regs.ctl1, base_ctl1 | ADC_CTL1_SWRCST);
+            let mut timeout = ADC_EOC_TIMEOUT_LOOPS;
+            while (read_reg(&regs.stat) & ADC_STAT_EOC) == 0 && timeout > 0 {
+                timeout -= 1;
+            }
+            *slot = (read_reg(&regs.rdata) & ADC_RDATA_DATA_MASK) as u16;
+        }
+
+        write_reg(&mut regs.ctl1, ADC_CTL1_ETSRC_SWSTART | ADC_CTL1_ETERC);
+        true
     }
 
     pub fn vcc_mv(&self) -> f32 {

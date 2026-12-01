@@ -5,6 +5,7 @@
 
 use rust_esprit::{EventGroup, LateSingleton, Pin, delay_ms};
 
+use crate::calibrate::DsoCalibrate;
 use crate::dso_control::{
     DsoButton, DsoControl, DsoEvent, EVENT_LONG_PRESS, EVENT_SHORT_PRESS, dso_event_q,
 };
@@ -38,7 +39,9 @@ enum PageId {
     TestSignal,
     Amplitude,
     Frequency,
+    Calibration,
     Control,
+    Misc,
     Info,
 }
 
@@ -48,6 +51,7 @@ enum MenuAction {
     SetAmplitude(bool),
     SetFrequency(i32),
     SetInverted(bool),
+    Call(fn() -> bool),
 }
 
 struct MenuRow {
@@ -55,14 +59,22 @@ struct MenuRow {
     action: MenuAction,
 }
 
-const TOP_ROWS: [MenuRow; 3] = [
+const TOP_ROWS: [MenuRow; 5] = [
     MenuRow {
         label: "Test signal",
         action: MenuAction::Sub(PageId::TestSignal),
     },
     MenuRow {
+        label: "Calibration",
+        action: MenuAction::Sub(PageId::Calibration),
+    },
+    MenuRow {
         label: "Control",
         action: MenuAction::Sub(PageId::Control),
+    },
+    MenuRow {
+        label: "Misc",
+        action: MenuAction::Sub(PageId::Misc),
     },
     MenuRow {
         label: "Info",
@@ -122,6 +134,32 @@ const CTRL_ROWS: [MenuRow; 2] = [
     },
 ];
 
+const CAL_ROWS: [MenuRow; 3] = [
+    MenuRow {
+        label: "Basic Calibrate",
+        action: MenuAction::Call(DsoCalibrate::zero_calibrate),
+    },
+    MenuRow {
+        label: "5v Calibrate",
+        action: MenuAction::Call(DsoCalibrate::five_volt_calibrate),
+    },
+    MenuRow {
+        label: "Wipe Calibr.",
+        action: MenuAction::Call(DsoCalibrate::decalibrate),
+    },
+];
+
+const MISC_ROWS: [MenuRow; 2] = [
+    MenuRow {
+        label: "Format data",
+        action: MenuAction::Call(DsoCalibrate::format_nvm),
+    },
+    MenuRow {
+        label: "VCC ADC",
+        action: MenuAction::Call(DsoCalibrate::vcc_adc_menu),
+    },
+];
+
 const INFO_PAIRS: [(&str, &str); 3] = [
     ("MCU", "GD32F303"),
     ("Firmware", "0.6 rs"),
@@ -134,7 +172,9 @@ fn page_info(page: PageId) -> (&'static str, &'static str, &'static [MenuRow]) {
         PageId::TestSignal => ("Test Signal", "Main Menu", &SIGNAL_ROWS),
         PageId::Amplitude => ("Amplitude", "Test Signal", &AMP_ROWS),
         PageId::Frequency => ("Frequency", "Test Signal", &FQ_ROWS),
+        PageId::Calibration => ("Calibration", "Main Menu", &CAL_ROWS),
         PageId::Control => ("Control", "Main Menu", &CTRL_ROWS),
+        PageId::Misc => ("Misc", "Main Menu", &MISC_ROWS),
         PageId::Info => ("Information", "About", &[]),
     }
 }
@@ -234,6 +274,12 @@ fn run_menu() {
                     MenuAction::SetInverted(inv) => {
                         DsoControl::set_inverted(inv);
                         need_redraw = true;
+                    }
+                    MenuAction::Call(func) => {
+                        let _ = func();
+                        MenuEngine::begin_run();
+                        need_redraw = true;
+                        break;
                     }
                 }
             }

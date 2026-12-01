@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["font_2bpp","hosted"]
+default = ["font_2bpp", "hosted", "show_fps"]
 font_2bpp = []
 hosted = []
+show_fps = []
 
 [dependencies]
 atomic_enum = "0.3"

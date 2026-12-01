@@ -5,8 +5,9 @@
 //!   `init_static()` (zero heap) and shared `&EventGroup` access via `.get()`.
 //! - `redraw_everything()` batches all initial screen draws under one `with_tft` borrow.
 
-use rust_esprit::{EventGroup, LateSingleton, Pin, delay_ms};
+use rust_esprit::{EventGroup, LateSingleton, Pin};
 
+use crate::calibrate::DsoCalibrate;
 use crate::dso_capture::{DSOCapture, TimeBase, TriggerMode, VoltageRange};
 use crate::dso_control::{DsoControl, DsoCoupling, DsoEvent};
 use crate::dso_display::DSODisplay;
@@ -103,9 +104,14 @@ impl MainLoop {
         DsoControl::init(Some(Self::on_control_event));
         DsoControl::setup();
 
-        // 4. Initialize ADC0 capture on `PA0` and default settings (`mainLoop()`)
+        // 4. Initialize ADC0 capture on `PA0`, NVM calibration, and default settings (`mainLoop()`)
+        let _ = DsoCalibrate::nvm_init();
         crate::dso_capture::rs_dso_capture_init(Pin::PA0 as u32);
         DSOCapture::init_default_gain_multipliers();
+        if !DsoCalibrate::load_calibration_data() {
+            let _ = DsoCalibrate::format_nvm();
+            let _ = DsoCalibrate::zero_calibrate();
+        }
         DSOCapture::set_voltage_range(VoltageRange::V1);
         DSOCapture::set_time_base(TimeBase::Ms1);
         DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
@@ -123,7 +129,6 @@ impl MainLoop {
         let evt_grp = Self::init();
 
         loop {
-            delay_ms(1);
             let evt = evt_grp.wait_events(0xff, 100);
             if evt == 0 {
                 ShowCapture::show_trigger_state();

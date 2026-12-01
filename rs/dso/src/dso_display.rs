@@ -26,16 +26,82 @@ use crate::dso_tft::with_tft;
 
 pub struct DSODisplay;
 
+pub const WAVE_Q2_SHIFT: u32 = 2;
+pub const WAVE_Q2_SUBPIXELS: i32 = 1 << WAVE_Q2_SHIFT;
+pub const WAVE_Q2_CENTER_BIAS: i32 = WAVE_Q2_SUBPIXELS / 2;
+pub const WAVE_Q2_MIN: i32 = WAVE_Q2_CENTER_BIAS;
+pub const WAVE_Q2_MAX: i32 =
+    ((DSO_WAVEFORM_HEIGHT as i32 - 1) * WAVE_Q2_SUBPIXELS) + WAVE_Q2_CENTER_BIAS;
+
+/// `CASET (5B) + RASET (5B) + RAMWR (1B) = 11B`, so merging across <= 5 gap pixels (`10B`) saves bus bytes.
+const SPAN_MERGE_MAX_GAP_PX: usize = 5;
+/// Sub-pixel noise deadband (`±2` `Q8.2` units = `±0.5 px`) suppressing 1–2 LSB ADC shimmer.
+const SUBPIXEL_HYSTERESIS_Q2: i32 = 2;
+/// Soft Wu coverage weights (`ov = 0..=4` quarters -> `(0, 3, 6, 7, 8)` out of `8`) so pixel-boundary
+/// crossings keep `>= 6/8` peak intensity instead of dipping to `4/8`.
+const OV_WEIGHT_LUT: [i32; 5] = [0, 3, 6, 7, 8];
+
+const BG_PALETTE: [u16; 3] = [BG_MAIN, GRID_LINE, GRID_CENTER];
+
+const fn unpack_rgb565_u32(c: u16) -> (u32, u32, u32) {
+    let r5 = ((c >> 11) & 0x1F) as u32;
+    let g6 = ((c >> 5) & 0x3F) as u32;
+    let b5 = (c & 0x1F) as u32;
+    let r8 = (r5 << 3) | (r5 >> 2);
+    let g8 = (g6 << 2) | (g6 >> 4);
+    let b8 = (b5 << 3) | (b5 >> 2);
+    (r8, g8, b8)
+}
+
+const fn blend_channel_gamma2(bg: u32, fg: u32, level_0_to_8: u32) -> u8 {
+    let inv = 8 - level_0_to_8;
+    // Scale by 4 (`2^2`) before `isqrt` so `+ 1` rounds to nearest integer.
+    let sq_x4 = ((inv * bg * bg + level_0_to_8 * fg * fg) * 4) / 8;
+    let v = (sq_x4.isqrt() + 1) / 2;
+    if v > 255 { 255 } else { v as u8 }
+}
+
+const fn build_gamma2_lut(fg565: u16) -> [[u16; 9]; 3] {
+    let (fr, fg, fb) = unpack_rgb565_u32(fg565);
+    let mut table = [[0u16; 9]; 3];
+    let mut bi = 0;
+    while bi < 3 {
+        let bg565 = BG_PALETTE[bi];
+        let (br, bg_g, bb) = unpack_rgb565_u32(bg565);
+        table[bi][0] = bg565;
+        let mut lvl = 1u32;
+        while lvl < 8 {
+            let r = blend_channel_gamma2(br, fr, lvl);
+            let g = blend_channel_gamma2(bg_g, fg, lvl);
+            let b = blend_channel_gamma2(bb, fb, lvl);
+            table[bi][lvl as usize] = rgb565(r, g, b);
+            lvl += 1;
+        }
+        table[bi][8] = fg565;
+        bi += 1;
+    }
+    table
+}
+
+const YELLOW_LUT: [[u16; 9]; 3] = build_gamma2_lut(TRACE_YELLOW);
+const RED_LUT: [[u16; 9]; 3] = build_gamma2_lut(TRACE_CLIP_RED);
+
 struct DisplayState {
-    prev_pos: [u8; 256],
-    prev_size: [u8; 256],
+    prev_pos: [u8; DSO_WAVEFORM_WIDTH],
+    prev_size: [u8; DSO_WAVEFORM_WIDTH],
+    filt_y_q2: [u16; DSO_WAVEFORM_WIDTH],
+    col_levels: [u8; DSO_WAVEFORM_HEIGHT],
+    prev_valid: bool,
 }
 
 impl DisplayState {
     const fn new() -> Self {
         Self {
-            prev_pos: [0; 256],
-            prev_size: [0; 256],
+            prev_pos: [0; DSO_WAVEFORM_WIDTH],
+            prev_size: [0; DSO_WAVEFORM_WIDTH],
+            filt_y_q2: [0; DSO_WAVEFORM_WIDTH],
+            col_levels: [0; DSO_WAVEFORM_HEIGHT],
+            prev_valid: false,
         }
     }
 }
@@ -45,7 +111,7 @@ static LINE_SCRATCH: ConstSingleton<[u16; DSO_WAVEFORM_WIDTH]> =
     ConstSingleton::new([0; DSO_WAVEFORM_WIDTH]);
 
 #[inline]
-fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
+fn grid_bg_kind(x: usize, y_rel: usize) -> usize {
     if y_rel == 0
         || y_rel == DSO_WAVEFORM_HEIGHT - 1
         || y_rel == DSO_WAVEFORM_HEIGHT / 2
@@ -53,12 +119,66 @@ fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
         || x == DSO_WAVEFORM_WIDTH
         || x == DSO_WAVEFORM_WIDTH / 2
     {
-        GRID_CENTER
+        2
     } else if x.is_multiple_of(SCALE_STEP) || y_rel.is_multiple_of(SCALE_STEP) {
-        GRID_LINE
+        1
     } else {
-        BG_MAIN
+        0
     }
+}
+
+#[inline]
+fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
+    BG_PALETTE[grid_bg_kind(x, y_rel)]
+}
+
+#[inline]
+fn stem_intensity_level(h_px: usize) -> i32 {
+    if h_px <= 2 {
+        8
+    } else if h_px <= 5 {
+        7
+    } else if h_px <= 12 {
+        6
+    } else if h_px <= 32 {
+        5
+    } else {
+        4
+    }
+}
+
+/// Branch-free `Q8.2` sub-pixel anti-aliased and slew-graded vertical span from `yp_u16` to `yc_u16`,
+/// writing intensity levels (`1..=8`) into `out_levels[..len]` and returning `(y_top, len, clipped)`.
+fn compute_column_levels(
+    yp_u16: u16,
+    yc_u16: u16,
+    out_levels: &mut [u8; DSO_WAVEFORM_HEIGHT],
+) -> (usize, usize, bool) {
+    let yp = yp_u16 as i32;
+    let yc = yc_u16 as i32;
+    let clipped = yc <= WAVE_Q2_MIN || yc >= WAVE_Q2_MAX;
+
+    let raw_top = yp.min(yc);
+    let raw_bot = yp.max(yc);
+    let max_q2 = (DSO_WAVEFORM_HEIGHT as i32) * WAVE_Q2_SUBPIXELS;
+
+    let t_q2 = (raw_top - WAVE_Q2_CENTER_BIAS).clamp(0, max_q2 - WAVE_Q2_SUBPIXELS);
+    let b_q2 = (raw_bot + WAVE_Q2_CENTER_BIAS).clamp(t_q2 + WAVE_Q2_SUBPIXELS, max_q2);
+
+    let y_top = (t_q2 >> WAVE_Q2_SHIFT) as usize;
+    let y_bot = (((b_q2 - 1) >> WAVE_Q2_SHIFT) as usize).min(DSO_WAVEFORM_HEIGHT - 1);
+    let h = y_bot - y_top + 1;
+    let base_lvl = stem_intensity_level(h);
+
+    for (idx, y) in (y_top..=y_bot).enumerate() {
+        let p0 = (y as i32) << WAVE_Q2_SHIFT;
+        let p1 = p0 + WAVE_Q2_SUBPIXELS;
+        let ov = (p1.min(b_q2) - p0.max(t_q2)).clamp(1, 4) as usize;
+        let lvl = ((OV_WEIGHT_LUT[ov] * base_lvl + 4) >> 3).clamp(1, 8) as u8;
+        out_levels[idx] = lvl;
+    }
+
+    (y_top, h, clipped)
 }
 
 impl DSODisplay {
@@ -72,8 +192,9 @@ impl DSODisplay {
 
     pub(crate) fn cleanup_on(tft: &mut Ili9341<'_>) {
         DISPLAY.with(|st| {
-            st.prev_pos.fill(120);
-            st.prev_size.fill(1);
+            st.prev_pos.fill(0);
+            st.prev_size.fill(0);
+            st.prev_valid = false;
         });
         tft.set_text_color(TEXT_PRIMARY, BG_MAIN);
         tft.fill_screen(BG_MAIN);
@@ -170,48 +291,153 @@ impl DSODisplay {
             for (k, slot) in buf.iter_mut().enumerate().take(count) {
                 *slot = grid_pixel_color(x, y_rel_start + k);
             }
-            tft.square_with_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
+            tft.send_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
+        });
+    }
+
+    /// Renders a `Q8.2` quarter-pixel waveform (`u16` in `WAVE_Q2_MIN..=WAVE_Q2_MAX`)
+    /// using gamma-2.0 sub-pixel anti-aliasing, CRT slew-rate intensity grading,
+    /// unchanged-column skipping, and single-window `erase + draw` span fusion.
+    pub fn draw_wave_form_q2(data_q2: &[u16]) {
+        let n = data_q2.len().min(DSO_WAVEFORM_WIDTH);
+        if n < 3 {
+            return;
+        }
+
+        const ARBITER_CHUNK_MASK: usize = 31;
+
+        DISPLAY.with(|st| {
+            let mut old_prev = st.filt_y_q2[0];
+            let raw0 = data_q2[0];
+            let mut new_prev = if st.prev_valid
+                && (raw0 as i32 - old_prev as i32).abs() <= SUBPIXEL_HYSTERESIS_Q2
+            {
+                old_prev
+            } else {
+                raw0
+            };
+            st.filt_y_q2[0] = new_prev;
+
+            LINE_SCRATCH.with(|scratch| {
+                with_tft(|tft| {
+                    let mut in_session = false;
+                    for j in 1..(n - 1) {
+                        if in_session && (j & ARBITER_CHUNK_MASK) == 0 {
+                            tft.bus_session_end();
+                            in_session = false;
+                        }
+
+                        let old_cur = st.filt_y_q2[j];
+                        let raw_cur = data_q2[j];
+                        let new_cur = if st.prev_valid
+                            && (raw_cur as i32 - old_cur as i32).abs() <= SUBPIXEL_HYSTERESIS_Q2
+                        {
+                            old_cur
+                        } else {
+                            raw_cur
+                        };
+                        st.filt_y_q2[j] = new_cur;
+
+                        let yp = new_prev;
+                        let yc = new_cur;
+                        let unchanged =
+                            st.prev_valid && (yp == old_prev) && (yc == old_cur);
+                        old_prev = old_cur;
+                        new_prev = new_cur;
+
+                        if unchanged {
+                            continue;
+                        }
+
+                        if !in_session {
+                            tft.bus_session_begin();
+                            in_session = true;
+                        }
+
+                        let (y_top, new_len, clipped) =
+                            compute_column_levels(yp, yc, &mut st.col_levels);
+                        let lut = if clipped { &RED_LUT } else { &YELLOW_LUT };
+
+                        let p_top = st.prev_pos[j] as usize;
+                        let p_len = (st.prev_size[j] as usize)
+                            .min(DSO_WAVEFORM_HEIGHT.saturating_sub(p_top));
+                        let p_bot = p_top + p_len;
+                        let n_bot = y_top + new_len;
+
+                        if p_len == 0 {
+                            for (k, slot) in scratch.iter_mut().enumerate().take(new_len) {
+                                let bg = grid_bg_kind(j, y_top + k);
+                                *slot = lut[bg][st.col_levels[k] as usize];
+                            }
+                            tft.send_column(j, y_top + DSO_WAVEFORM_OFFSET, &scratch[..new_len]);
+                        } else {
+                            let gap = if p_bot < y_top {
+                                y_top - p_bot
+                            } else {
+                                p_top.saturating_sub(n_bot)
+                            };
+
+                            if gap <= SPAN_MERGE_MAX_GAP_PX {
+                                let u_top = p_top.min(y_top);
+                                let u_bot = p_bot.max(n_bot);
+                                let u_len = u_bot - u_top;
+                                for (k, slot) in scratch.iter_mut().enumerate().take(u_len) {
+                                    *slot = grid_pixel_color(j, u_top + k);
+                                }
+                                let rel_off = y_top - u_top;
+                                for k in 0..new_len {
+                                    let bg = grid_bg_kind(j, y_top + k);
+                                    scratch[rel_off + k] = lut[bg][st.col_levels[k] as usize];
+                                }
+                                tft.send_column(j, u_top + DSO_WAVEFORM_OFFSET, &scratch[..u_len]);
+                            } else {
+                                for (k, slot) in scratch.iter_mut().enumerate().take(p_len) {
+                                    *slot = grid_pixel_color(j, p_top + k);
+                                }
+                                tft.send_column(j, p_top + DSO_WAVEFORM_OFFSET, &scratch[..p_len]);
+
+                                for (k, slot) in scratch.iter_mut().enumerate().take(new_len) {
+                                    let bg = grid_bg_kind(j, y_top + k);
+                                    *slot = lut[bg][st.col_levels[k] as usize];
+                                }
+                                tft.send_column(
+                                    j,
+                                    y_top + DSO_WAVEFORM_OFFSET,
+                                    &scratch[..new_len],
+                                );
+                            }
+                        }
+
+                        st.prev_pos[j] = y_top as u8;
+                        st.prev_size[j] = new_len as u8;
+                    }
+                    if in_session {
+                        tft.bus_session_end();
+                    }
+                });
+            });
+            let last_idx = n - 1;
+            let old_last = st.filt_y_q2[last_idx];
+            let raw_last = data_q2[last_idx];
+            st.filt_y_q2[last_idx] = if st.prev_valid
+                && (raw_last as i32 - old_last as i32).abs() <= SUBPIXEL_HYSTERESIS_Q2
+            {
+                old_last
+            } else {
+                raw_last
+            };
+            st.prev_valid = true;
         });
     }
 
     pub fn draw_wave_form(data: &[u8]) {
         let n = data.len().min(DSO_WAVEFORM_WIDTH);
-        if n < 3 {
-            return;
+        let mut q2 = [0u16; DSO_WAVEFORM_WIDTH];
+        for (src, dst) in data.iter().take(n).zip(q2.iter_mut()) {
+            let y = (*src as i32).clamp(0, DSO_WAVEFORM_HEIGHT as i32 - 1);
+            *dst = ((y << WAVE_Q2_SHIFT) + WAVE_Q2_CENTER_BIAS) as u16;
         }
-
-        DISPLAY.with(|st| {
-            with_tft(|tft| {
-                let mut last = (data[0] as usize).min(DSO_WAVEFORM_HEIGHT - 1);
-                for j in 1..(n - 1) {
-                    let mut color = TRACE_YELLOW;
-                    let mut next = data[j] as usize;
-                    if next == 0 {
-                        next = 1;
-                        color = TRACE_CLIP_RED;
-                    }
-                    if next >= DSO_WAVEFORM_HEIGHT {
-                        next = DSO_WAVEFORM_HEIGHT - 1;
-                        color = TRACE_CLIP_RED;
-                    }
-
-                    let start = last.min(next);
-                    let sz = last.abs_diff(next).max(1);
-
-                    Self::erase_vertical_span_on(
-                        tft,
-                        j,
-                        st.prev_pos[j] as usize,
-                        st.prev_size[j] as usize,
-                    );
-                    tft.vline(j, start + DSO_WAVEFORM_OFFSET, sz, color);
-
-                    st.prev_pos[j] = start as u8;
-                    st.prev_size[j] = sz as u8;
-                    last = next;
-                }
-            });
-        });
+        Self::draw_wave_form_q2(&q2[..n]);
     }
 
     fn draw_info_header_on(tft: &mut Ili9341<'_>, row: usize, info: &str) {
@@ -260,6 +486,7 @@ impl DSODisplay {
                     }
                     tft.send_data(0, 1 + y, row_pixels);
                 });
+                DISPLAY.with(|st| st.prev_valid = false);
             }
         });
     }
@@ -276,6 +503,7 @@ impl DSODisplay {
                 );
             } else {
                 Self::erase_vertical_span_on(tft, x, 1, DSO_WAVEFORM_HEIGHT - 1);
+                DISPLAY.with(|st| st.prev_valid = false);
             }
         });
     }
@@ -431,25 +659,48 @@ impl DSODisplay {
             tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
         });
     }
-}
 
-trait IliColumnExt {
-    fn square_with_column(&mut self, x: usize, y: usize, colors: &[u16]);
-}
+    #[cfg(feature = "show_fps")]
+    pub fn draw_fps(fps: u32) {
+        const FPS_CLEAR_X: usize = DSO_INFO_START_COLUMN + 2;
+        const FPS_CLEAR_Y: usize = 197;
+        const FPS_CLEAR_H: usize = 18;
+        const FPS_BASELINE_Y: usize = 210;
+        const FPS_RIGHT_X: usize = SCREEN_W - 4;
 
-impl<'b> IliColumnExt for Ili9341<'b> {
-    fn square_with_column(&mut self, x: usize, y: usize, colors: &[u16]) {
-        if colors.is_empty() {
-            return;
+        let clamped = fps.min(999);
+        let mut buf = [0u8; 8];
+        let mut pos = 0;
+        if clamped >= 100 {
+            buf[pos] = b'0' + ((clamped / 100) % 10) as u8;
+            pos += 1;
         }
-        let first = colors[0];
-        if colors.iter().all(|&c| c == first) {
-            self.vline(x, y, colors.len(), first);
-        } else {
-            for (dy, &c) in colors.iter().enumerate() {
-                self.vline(x, y + dy, 1, c);
-            }
+        if clamped >= 10 {
+            buf[pos] = b'0' + ((clamped / 10) % 10) as u8;
+            pos += 1;
         }
+        buf[pos] = b'0' + (clamped % 10) as u8;
+        buf[pos + 1] = b'f';
+        buf[pos + 2] = b'p';
+        buf[pos + 3] = b's';
+        pos += 4;
+        let s = core::str::from_utf8(&buf[..pos]).unwrap_or("");
+
+        with_tft(|tft| {
+            tft.set_font_size(FontFamily::SmallFont);
+            tft.square(
+                BG_PANEL,
+                FPS_CLEAR_X,
+                FPS_CLEAR_Y,
+                SCREEN_W - FPS_CLEAR_X,
+                FPS_CLEAR_H,
+            );
+            let w = tft.string_length(s) + s.len().saturating_sub(1);
+            let x = FPS_RIGHT_X.saturating_sub(w).max(FPS_CLEAR_X);
+            tft.set_text_color(TRIG_LINE_CYAN, BG_PANEL);
+            tft.print(x, FPS_BASELINE_Y, s);
+            tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        });
     }
 }
 

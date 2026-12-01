@@ -57,6 +57,7 @@ dependencies = [
  "rs_adc_bluepill",
  "rs_dma_bluepill",
  "rs_gpio_bluepill",
+ "rs_nvm",
  "rs_rtos",
  "rs_timer_bluepill",
  "rust_esprit",
@@ -239,6 +240,15 @@ dependencies = [
  "rs_bluepill",
  "rs_gpio_bluepill",
  "rs_mcu_traits",
+]
+
+[[package]]
+name = "rs_nvm"
+version = "0.1.0"
+dependencies = [
+ "rs_fmc_bluepill",
+ "rs_rtos",
+ "rust_esprit",
 ]
 
 [[package]]

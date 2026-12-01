@@ -4,11 +4,13 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
+default = ["show_fps"]
 font_2bpp = ["dso/font_2bpp"]
 rotary_full_step = ["dso/rotary_full_step"]
+show_fps = ["dso/show_fps"]
 
 [dependencies]
-dso = { path="../dso"}
+dso = { path = "../dso", default-features = false }
 rust_esprit = { workspace = true, features = ["bluepill", "bluepill48"] }
 
 [lib]

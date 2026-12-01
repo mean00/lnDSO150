@@ -11,6 +11,7 @@ pub type CaptureCb = unsafe extern "C" fn();
 
 pub const NB_CAPTURE_VOLTAGE: i32 = 11;
 pub const NB_TIME_BASES: usize = 12;
+pub const NB_GAIN_RANGES: usize = 12;
 pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 1024;
 
 const DISPLAY_WAVEFORM_SAMPLES: usize = 240;
@@ -297,6 +298,11 @@ unsafe extern "C" {
     #[link_name = "_ZN12DSOInputGain20preComputeMultiplierEv"]
     fn cpp_pre_compute_multiplier() -> bool;
 
+    #[link_name = "_ZN12DSOInputGain19getCalibrationTableEi"]
+    fn cpp_get_calibration_table(dc0_ac1: i32) -> *mut u16;
+
+    static raw_multipliers: [f32; NB_GAIN_RANGES + 1];
+
     static mut captureBuffer: *mut f32;
 }
 
@@ -326,6 +332,7 @@ static CAPTURE_STATE: AtomicI32 = AtomicI32::new(CaptureState::Stopped as i32);
 static CAPTURE_CB: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 static CAPTURE_PIN: AtomicU32 = AtomicU32::new(0);
 static VCC_MV_BITS: AtomicU32 = AtomicU32::new(NOMINAL_VCC_MV.to_bits());
+static VREF_ADC_MUL_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
 static TIME_ADC_TABLE: ConstSingleton<[TimeAdcTiming; NB_TIME_BASES]> =
     ConstSingleton::new([TimeAdcTiming::default_entry(); NB_TIME_BASES]);
@@ -541,7 +548,8 @@ fn current_adc_offset() -> i32 {
 fn effective_multiplier() -> f32 {
     let raw_mul = unsafe { cpp_get_multiplier() };
     let vcc_mv = f32::from_bits(VCC_MV_BITS.load(Ordering::Relaxed));
-    raw_mul * (vcc_mv / MV_TO_ADC_SCALE_DENOM)
+    let vref_mul = f32::from_bits(VREF_ADC_MUL_BITS.load(Ordering::Relaxed));
+    raw_mul * (vcc_mv * vref_mul / MV_TO_ADC_SCALE_DENOM)
 }
 
 fn volt_to_adc_value(v: f32) -> i32 {
@@ -792,6 +800,68 @@ impl DSOCapture {
         unsafe {
             DSO_CAPTURE_COUPLING_AC = is_ac;
         }
+        refresh_trigger_adc();
+    }
+
+    pub fn set_vref_adc_mul(mul: f32) {
+        VREF_ADC_MUL_BITS.store(mul.to_bits(), Ordering::Release);
+        refresh_trigger_adc();
+    }
+
+    pub fn get_vref_adc_mul() -> f32 {
+        f32::from_bits(VREF_ADC_MUL_BITS.load(Ordering::Acquire))
+    }
+
+    pub fn get_vcc_mv() -> f32 {
+        f32::from_bits(VCC_MV_BITS.load(Ordering::Acquire))
+    }
+
+    pub fn set_gain_range(range: i32) -> bool {
+        unsafe { cpp_set_gain_range(range) }
+    }
+
+    pub fn get_gain_offset(dc0_ac1: i32) -> i32 {
+        unsafe { cpp_get_offset(dc0_ac1) }
+    }
+
+    pub fn get_raw_multiplier(range: usize) -> f32 {
+        if range <= NB_GAIN_RANGES {
+            unsafe { raw_multipliers[range] }
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns a mutable reference to the C++ `DSOInputGain` calibration table (`0` = DC, `1` = AC).
+    pub fn calibration_table_mut(dc0_ac1: i32) -> &'static mut [u16; NB_GAIN_RANGES] {
+        let ptr = unsafe { cpp_get_calibration_table(dc0_ac1) };
+        unsafe { &mut *ptr.cast::<[u16; NB_GAIN_RANGES]>() }
+    }
+
+    /// Reads `out.len()` polling ADC samples from the configured capture pin.
+    pub fn read_adc_samples(out: &mut [u16]) -> bool {
+        let pin = CAPTURE_PIN.load(Ordering::Acquire);
+        let mut ok = false;
+        RUST_ADC.try_with(|adc| {
+            ok = adc.read_pin_samples(pin, out);
+        });
+        ok
+    }
+
+    /// Measures internal Vref and updates cached `VCC_MV_BITS`.
+    pub fn read_vref_and_vcc_mv() -> (u32, f32) {
+        let mut res = (0, NOMINAL_VCC_MV);
+        RUST_ADC.try_with(|adc| {
+            res = adc.read_vref_and_vcc_mv();
+            VCC_MV_BITS.store(res.1.to_bits(), Ordering::Release);
+        });
+        res
+    }
+
+    /// Restores ADC timer/channel configuration after polling calibration reads.
+    pub fn restore_after_calibration() {
+        Self::set_time_base(Self::get_time_base());
+        Self::set_voltage_range(Self::get_voltage_range());
         refresh_trigger_adc();
     }
 }

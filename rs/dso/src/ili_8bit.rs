@@ -245,6 +245,35 @@ impl Ili9341Access for Ili8BitAccess {
     fn data_end(&mut self) {
         self.bus_end();
     }
+
+    fn bus_session_begin(&mut self) {
+        self.bus_begin();
+    }
+
+    fn bus_session_end(&mut self) {
+        self.bus_end();
+    }
+
+    fn send_column(&mut self, x: usize, y: usize, colors: &[u16]) {
+        if colors.is_empty() {
+            return;
+        }
+        let x0 = x as u16;
+        let y0 = y as u16;
+        let y1 = (y + colors.len() - 1) as u16;
+        self.bus_begin();
+        self.write_cmd(ST7735_CASET);
+        self.send_word(x0);
+        self.send_word(x0);
+        self.write_cmd(ST7735_RASET);
+        self.send_word(y0);
+        self.send_word(y1);
+        self.write_cmd(ST7735_RAMWR);
+        for &w in colors {
+            self.send_word(w);
+        }
+        self.bus_end();
+    }
 }
 
 // End of generic Ili8BitAccess driver.

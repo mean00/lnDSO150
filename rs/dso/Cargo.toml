@@ -6,10 +6,12 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
+default = ["show_fps"]
 std = []
 usb = []
 font_2bpp = []
 rotary_full_step = []
+show_fps = []
 
 [dependencies]
 cty = "0.2.2"
@@ -22,6 +24,7 @@ ili9341 = { path = "../../externals/simplerILI9341/rust/ili9341", features = ["h
 simpler_gfx = { git = "https://github.com/mean00/simpler_gfx.git" }
 rs_adc_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_adc_bluepill" }
 rs_dma_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_dma_bluepill" }
+rs_nvm = { path = "../../esprit/rust/libraries/rs_nvm", features = ["bluepill"] }
 rs_timer_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_timer_bluepill" }
 rs_gpio_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_gpio_bluepill" }
 #
