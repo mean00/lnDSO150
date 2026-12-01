@@ -41,6 +41,8 @@ impl DisplayState {
 }
 
 static DISPLAY: ConstSingleton<DisplayState> = ConstSingleton::new(DisplayState::new());
+static LINE_SCRATCH: ConstSingleton<[u16; DSO_WAVEFORM_WIDTH]> =
+    ConstSingleton::new([0; DSO_WAVEFORM_WIDTH]);
 
 #[inline]
 fn grid_pixel_color(x: usize, y_rel: usize) -> u16 {
@@ -160,15 +162,16 @@ impl DSODisplay {
     }
 
     fn erase_vertical_span_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, sz: usize) {
-        let mut buf = [0u16; DSO_WAVEFORM_HEIGHT];
         let count = sz.min(DSO_WAVEFORM_HEIGHT.saturating_sub(y_rel_start));
         if count == 0 {
             return;
         }
-        for (k, slot) in buf.iter_mut().enumerate().take(count) {
-            *slot = grid_pixel_color(x, y_rel_start + k);
-        }
-        tft.square_with_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
+        LINE_SCRATCH.with(|buf| {
+            for (k, slot) in buf.iter_mut().enumerate().take(count) {
+                *slot = grid_pixel_color(x, y_rel_start + k);
+            }
+            tft.square_with_column(x, y_rel_start + DSO_WAVEFORM_OFFSET, &buf[..count]);
+        });
     }
 
     pub fn draw_wave_form(data: &[u8]) {
@@ -251,11 +254,12 @@ impl DSODisplay {
                 tft.hline(1, 1 + y, DSO_WAVEFORM_WIDTH - 2, TRIG_LINE_CYAN);
             } else {
                 let y_rel = (1 + y).saturating_sub(DSO_WAVEFORM_OFFSET);
-                let mut row_pixels = [0u16; DSO_WAVEFORM_WIDTH];
-                for (x, slot) in row_pixels.iter_mut().enumerate() {
-                    *slot = grid_pixel_color(x, y_rel);
-                }
-                tft.send_data(0, 1 + y, &row_pixels);
+                LINE_SCRATCH.with(|row_pixels| {
+                    for (x, slot) in row_pixels.iter_mut().enumerate() {
+                        *slot = grid_pixel_color(x, y_rel);
+                    }
+                    tft.send_data(0, 1 + y, row_pixels);
+                });
             }
         });
     }

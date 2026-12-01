@@ -81,7 +81,8 @@ impl MainLoop {
         EVT_GROUP.get().set_events(DSO_EVT_CAPTURE);
     }
 
-    pub fn run() -> ! {
+    #[inline(never)]
+    fn init() -> &'static EventGroup {
         // 1. Initialize Port B arbiter & LCD first (matching C++ `setup()`)
         PortArbiter::init(1);
         crate::dso_tft::init_rust_tft();
@@ -115,6 +116,11 @@ impl MainLoop {
         UiFunctions::init_ui_event();
         DSOCapture::set_cb(Some(rs_capture_cb));
         DSOCapture::start_capture(240);
+        evt_grp
+    }
+
+    pub fn run() -> ! {
+        let evt_grp = Self::init();
 
         loop {
             delay_ms(1);
