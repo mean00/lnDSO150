@@ -1,11 +1,50 @@
 //! Pure Rust implementation of `DSOCapture` (`capture/dso_capture.cpp`).
 
-use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering};
+use rs_timer_bluepill::registers::{TIMER_CHANNEL_3, TIMER_INSTANCE_3};
+use rust_esprit::ConstSingleton;
+use rust_esprit::rs_rcu_bluepill::{AdcPrescaler, Peripheral, get_clock};
 
-use crate::dso_adc::{DsoAdcCallbacks, DsoAdcState, RsDsoAdc};
+use crate::dso_adc::{DsoAdcState, RsDsoAdc, RustAdcCallbacks};
 
 pub type CaptureCb = unsafe extern "C" fn();
+
+pub const NB_CAPTURE_VOLTAGE: i32 = 11;
+pub const NB_TIME_BASES: usize = 12;
+pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 1024;
+
+const DISPLAY_WAVEFORM_SAMPLES: usize = 240;
+const PIXELS_PER_DIV: i32 = 20;
+const US_PER_SEC_PIXELS: i32 = PIXELS_PER_DIV * 1_000_000;
+const QUARTER_BUFFER_DIV: i32 = PIXELS_PER_DIV * 4;
+
+const ADC0_INSTANCE: u32 = 0;
+const TIMER_ADC_ID: u32 = TIMER_INSTANCE_3;
+const TIMER_ADC_CHANNEL: u32 = TIMER_CHANNEL_3;
+const LN_VENDOR_GD: u32 = 2;
+
+const ADC_MIN_COUNTS: i32 = 0;
+const ADC_MAX_COUNTS: i32 = 4095;
+const ADC_HYSTERESIS_COUNTS: i32 = 5;
+const ADC_SAFE_MIN_COUNTS: i32 = 1;
+const ADC_SAFE_MAX_COUNTS: i32 = 4094;
+const ADC_NOMINAL_MID_OFFSET: i32 = 2048;
+
+const NOMINAL_VCC_MV: f32 = 3300.0;
+const MV_TO_ADC_SCALE_DENOM: f32 = 4095.0 * 1000.0;
+const MIN_VALID_MULTIPLIER: f32 = 1e-9;
+
+const MIN_POST_TRIGGER_DELAY_US: u32 = 20;
+const BUFFER_EIGHTHS: usize = 8;
+const BUFFER_ROUNDING_HALF: usize = 4;
+const QUARTER_IN_EIGHTHS: usize = 2;
+
+const OVERSAMPLING_PREFER_THRESHOLD: u32 = 84;
+const MAX_OVERSAMPLING_LOG2: u32 = 8;
+const ADC_TOTAL_CONVERSION_CYCLES: [u32; 8] = [14, 20, 26, 41, 54, 68, 84, 252];
+
+const MAX_DISPLAY_SATURATION_PIXELS: f32 = 116.0;
+const MIN_DISPLAY_SWING_PIXELS: f32 = 44.0;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,8 +209,24 @@ pub enum CaptureState {
     Done = 2,
 }
 
-pub const NB_CAPTURE_VOLTAGE: i32 = 11;
-pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 1024;
+#[derive(Clone, Copy)]
+struct TimeAdcTiming {
+    prescaler: AdcPrescaler,
+    smpt_cycles: u32,
+    oversampling_log2: u32,
+    has_hw_oversampling: bool,
+}
+
+impl TimeAdcTiming {
+    const fn default_entry() -> Self {
+        Self {
+            prescaler: AdcPrescaler::Div2,
+            smpt_cycles: 7,
+            oversampling_log2: 0,
+            has_hw_oversampling: false,
+        }
+    }
+}
 
 const VOLTAGE_NAMES: [&str; 11] = [
     "GND", "5mv", "10mv", "20mv", "50mv", "100mv", "200mv", "500mV", "1v", "2v", "5v",
@@ -184,15 +239,15 @@ const DISPLAY_GAINS: [f32; 11] = [
     20000.0, 4000.0, 2000.0, 1000.0, 400.0, 200.0, 100.0, 40.0, 20.0, 10.0, 4.0,
 ];
 
-const TIME_NAMES: [&str; 12] = [
+const TIME_NAMES: [&str; NB_TIME_BASES] = [
     "10us", "20us", "50us", "100us", "200us", "500us", "1ms", "2ms", "5ms", "10ms", "20ms", "50ms",
 ];
 
 const fn fq_us(us: i32) -> i32 {
-    20_000_000 / us
+    US_PER_SEC_PIXELS / us
 }
 
-const TIME_FQ: [i32; 12] = [
+const TIME_FQ: [i32; NB_TIME_BASES] = [
     fq_us(10),
     fq_us(20),
     fq_us(50),
@@ -207,11 +262,11 @@ const TIME_FQ: [i32; 12] = [
     fq_us(50_000),
 ];
 
-const fn us_to_fill_quarter(us: i32) -> i32 {
-    (us * DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32) / (20 * 4)
+const fn us_to_fill_quarter(us: i32) -> u32 {
+    ((us * DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32) / QUARTER_BUFFER_DIV) as u32
 }
 
-const TIME_US_TO_FILL: [i32; 12] = [
+const TIME_US_TO_FILL: [u32; NB_TIME_BASES] = [
     us_to_fill_quarter(10),
     us_to_fill_quarter(20),
     us_to_fill_quarter(50),
@@ -248,13 +303,13 @@ unsafe extern "C" {
 static mut INTERNAL_ADC_BUF_STORAGE: [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] =
     [0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE];
 
-/// Matches `extern uint16_t *internalAdcBuffer;` in `capture/dso_frequency.cpp`!
+/// Matches `extern uint16_t *internalAdcBuffer;` in `capture/dso_frequency.cpp`.
 #[unsafe(no_mangle)]
 pub static mut internalAdcBuffer: *mut u16 =
     (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
 
 #[unsafe(export_name = "_ZN10DSOCapture3_nbE")]
-pub static mut DSO_CAPTURE_NB: i32 = 240;
+pub static mut DSO_CAPTURE_NB: i32 = DISPLAY_WAVEFORM_SAMPLES as i32;
 
 #[unsafe(export_name = "_ZN10DSOCapture15currentTimeBaseE")]
 pub static mut DSO_CAPTURE_TIME_BASE: i32 = TimeBase::Ms1 as i32;
@@ -265,164 +320,242 @@ pub static mut DSO_CAPTURE_COUPLING_AC: bool = false;
 static CURRENT_VOLTAGE_RANGE: AtomicI32 = AtomicI32::new(VoltageRange::V1 as i32);
 static TRIGGER_MODE: AtomicI32 = AtomicI32::new(TriggerMode::Run as i32);
 static TRIGGER_VOLT_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
-static TRIGGER_ADC: AtomicI32 = AtomicI32::new(2048);
+static TRIGGER_ADC: AtomicI32 = AtomicI32::new(ADC_NOMINAL_MID_OFFSET);
 static TRIGGER_LOCATION: AtomicI32 = AtomicI32::new(0);
 static CAPTURE_STATE: AtomicI32 = AtomicI32::new(CaptureState::Stopped as i32);
 static CAPTURE_CB: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 static CAPTURE_PIN: AtomicU32 = AtomicU32::new(0);
+static VCC_MV_BITS: AtomicU32 = AtomicU32::new(NOMINAL_VCC_MV.to_bits());
 
+static TIME_ADC_TABLE: ConstSingleton<[TimeAdcTiming; NB_TIME_BASES]> =
+    ConstSingleton::new([TimeAdcTiming::default_entry(); NB_TIME_BASES]);
 static RUST_ADC: rust_esprit::LateSingleton<RsDsoAdc> = rust_esprit::LateSingleton::empty();
 
-static ADC_CAPTURE_CBS: DsoAdcCallbacks = DsoAdcCallbacks {
-    get_watchdog: Some(adc_get_watchdog),
-    lookup: Some(adc_lookup),
-    get_delay_us: Some(adc_get_delay_us),
+static ADC_CAPTURE_CBS: RustAdcCallbacks = RustAdcCallbacks {
+    get_watchdog: adc_get_watchdog,
+    lookup: adc_lookup,
+    get_delay_us: adc_get_delay_us,
 };
 
-unsafe extern "C" fn adc_capture_done_cb(_nb: i32, _mid: bool, seg: i32) {
-    TRIGGER_LOCATION.store(seg, Ordering::Release);
+#[inline(always)]
+fn internal_adc_buf_mut() -> &'static mut [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
+    unsafe { &mut *(&raw mut INTERNAL_ADC_BUF_STORAGE) }
+}
+
+#[inline(always)]
+fn internal_adc_buf() -> &'static [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
+    unsafe { &*(&raw const INTERNAL_ADC_BUF_STORAGE) }
+}
+
+#[inline(always)]
+fn capture_output_slice_mut(len: usize) -> Option<&'static mut [f32]> {
+    let ptr = unsafe { captureBuffer };
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
+    }
+}
+
+fn is_gd32_vendor() -> bool {
+    #[cfg(target_arch = "arm")]
+    {
+        rust_esprit::rs_gd32fx::cpuid::vendor() == LN_VENDOR_GD
+    }
+    #[cfg(not(target_arch = "arm"))]
+    {
+        false
+    }
+}
+
+fn lin2log2(input: u32) -> u32 {
+    let mut out = 0u32;
+    while input > (1u32 << (out + 1)) && out < MAX_OVERSAMPLING_LOG2 {
+        out += 1;
+    }
+    out
+}
+
+fn compute_time_adc_table() {
+    let adc_input_clock = get_clock(Peripheral::Adc0) / 2;
+    let max_timer_fq = get_clock(Peripheral::Timer3) / 4;
+    let has_hw_oversampling = is_gd32_vendor();
+
+    TIME_ADC_TABLE.with(|table| {
+        for (i, entry) in table.iter_mut().enumerate() {
+            let sampling_fq = (TIME_FQ[i].max(1)) as u32;
+            let mut r = adc_input_clock / sampling_fq;
+            let mut over_sampling = 0u32;
+
+            if has_hw_oversampling && r >= 2 * OVERSAMPLING_PREFER_THRESHOLD {
+                over_sampling = lin2log2(r / OVERSAMPLING_PREFER_THRESHOLD);
+                while (sampling_fq << over_sampling) > max_timer_fq && over_sampling > 0 {
+                    over_sampling -= 1;
+                }
+                r >>= over_sampling;
+            }
+
+            let mut smpt_code = 0u32;
+            for (c, &cycles) in ADC_TOTAL_CONVERSION_CYCLES.iter().enumerate().rev() {
+                if r > cycles {
+                    smpt_code = c as u32;
+                    break;
+                }
+            }
+
+            *entry = TimeAdcTiming {
+                prescaler: AdcPrescaler::Div2,
+                smpt_cycles: smpt_code,
+                oversampling_log2: over_sampling,
+                has_hw_oversampling,
+            };
+        }
+    });
+}
+
+fn apply_time_base_to_adc(tb: TimeBase, pin: u32) {
+    let timing = TIME_ADC_TABLE.with(|t| t[tb as usize]);
+    RUST_ADC.try_with(|adc| {
+        adc.configure_source(
+            tb.sampling_fq() as u32,
+            pin,
+            timing.prescaler,
+            timing.smpt_cycles,
+            timing.oversampling_log2,
+            timing.has_hw_oversampling,
+        );
+    });
+}
+
+fn adc_capture_done_cb(_nb: usize, _mid: bool, seg: usize) {
+    TRIGGER_LOCATION.store(seg as i32, Ordering::Release);
     CAPTURE_STATE.store(CaptureState::Done as i32, Ordering::Release);
     let ptr = CAPTURE_CB.load(Ordering::Acquire);
     if !ptr.is_null() {
-        let cb: CaptureCb = unsafe { core::mem::transmute(ptr) };
+        let cb: CaptureCb = unsafe { core::mem::transmute::<*mut (), CaptureCb>(ptr) };
         unsafe { cb() };
     }
 }
 
-unsafe extern "C" fn adc_get_delay_us(cur_loc: i32, trig_loc: i32, loop_size: i32) -> i32 {
-    if loop_size <= 0 {
-        return 20;
+fn adc_get_delay_us(cur_loc: usize, trig_loc: usize, loop_size: usize) -> u32 {
+    if loop_size == 0 {
+        return MIN_POST_TRIGGER_DELAY_US;
     }
-    let ratio = ((cur_loc + loop_size - trig_loc) & (loop_size - 1)) * 8 + 4;
-    if ratio / loop_size >= 2 {
-        return 20;
+    let consumed = (cur_loc + loop_size - (trig_loc % loop_size)) & (loop_size - 1);
+    let ratio = (consumed * BUFFER_EIGHTHS + BUFFER_ROUNDING_HALF) / loop_size;
+    if ratio >= QUARTER_IN_EIGHTHS {
+        return MIN_POST_TRIGGER_DELAY_US;
     }
-    let tb_idx = unsafe { DSO_CAPTURE_TIME_BASE.clamp(0, 11) as usize };
-    20 + TIME_US_TO_FILL[tb_idx]
+    let tb_idx = (unsafe { DSO_CAPTURE_TIME_BASE }).clamp(0, (NB_TIME_BASES - 1) as i32) as usize;
+    MIN_POST_TRIGGER_DELAY_US + TIME_US_TO_FILL[tb_idx]
 }
 
-unsafe extern "C" fn adc_lookup(
-    state: DsoAdcState,
-    data: *mut u16,
-    size: i32,
-    index: &mut i32,
-) -> bool {
-    if data.is_null() || size < 2 {
-        return false;
+fn find_two_consecutive(slice: &[u16], pred: impl Fn(u16) -> bool) -> Option<usize> {
+    for i in 1..slice.len() {
+        if pred(slice[i]) && pred(slice[i - 1]) {
+            return Some(i);
+        }
     }
-    let slice = unsafe { core::slice::from_raw_parts(data, size as usize) };
+    None
+}
+
+fn adc_lookup(state: DsoAdcState, slice: &[u16]) -> Option<usize> {
+    if slice.len() < 2 {
+        return None;
+    }
     let trig_adc = TRIGGER_ADC.load(Ordering::Relaxed);
     let mode = DSOCapture::get_trigger_mode();
 
     match state {
-        DsoAdcState::Warmup => false,
         DsoAdcState::Arming => match mode {
             TriggerMode::Rising | TriggerMode::Both => {
-                let level = (trig_adc - 5).max(1) as u16;
-                for i in 1..slice.len() {
-                    if slice[i] < level && slice[i - 1] < level {
-                        *index = i as i32;
-                        return true;
-                    }
-                }
-                false
+                let level = (trig_adc - ADC_HYSTERESIS_COUNTS).max(ADC_SAFE_MIN_COUNTS) as u16;
+                find_two_consecutive(slice, |s| s < level)
             }
             TriggerMode::Falling => {
-                let level = (trig_adc + 5).min(4094) as u16;
-                for i in 1..slice.len() {
-                    if slice[i] > level && slice[i - 1] > level {
-                        *index = i as i32;
-                        return true;
-                    }
-                }
-                false
+                let level = (trig_adc + ADC_HYSTERESIS_COUNTS).min(ADC_SAFE_MAX_COUNTS) as u16;
+                find_two_consecutive(slice, |s| s > level)
             }
-            TriggerMode::Run => false,
+            TriggerMode::Run => None,
         },
         DsoAdcState::Armed => match mode {
             TriggerMode::Rising | TriggerMode::Both => {
-                let level = (trig_adc + 5).min(4094) as u16;
-                for i in 1..slice.len() {
-                    if slice[i] >= level && slice[i - 1] >= level {
-                        *index = i as i32;
-                        return true;
-                    }
-                }
-                false
+                let level = (trig_adc + ADC_HYSTERESIS_COUNTS).min(ADC_SAFE_MAX_COUNTS) as u16;
+                find_two_consecutive(slice, |s| s >= level)
             }
             TriggerMode::Falling => {
-                let level = (trig_adc - 5).max(1) as u16;
-                for i in 1..slice.len() {
-                    if slice[i] <= level && slice[i - 1] <= level {
-                        *index = i as i32;
-                        return true;
-                    }
-                }
-                false
+                let level = (trig_adc - ADC_HYSTERESIS_COUNTS).max(ADC_SAFE_MIN_COUNTS) as u16;
+                find_two_consecutive(slice, |s| s <= level)
             }
-            TriggerMode::Run => false,
+            TriggerMode::Run => None,
         },
-        _ => false,
+        DsoAdcState::Idle
+        | DsoAdcState::Arming2
+        | DsoAdcState::Triggered
+        | DsoAdcState::Warmup => None,
     }
 }
 
-unsafe extern "C" fn adc_get_watchdog(
-    state: DsoAdcState,
-    mn: &mut i32,
-    mx: &mut i32,
-) -> DsoAdcState {
-    let trig_adc = TRIGGER_ADC.load(Ordering::Relaxed);
+fn adc_get_watchdog(state: DsoAdcState) -> (DsoAdcState, u16, u16) {
+    let trig_adc = TRIGGER_ADC
+        .load(Ordering::Relaxed)
+        .clamp(ADC_MIN_COUNTS, ADC_MAX_COUNTS) as u16;
+    let max_u16 = ADC_MAX_COUNTS as u16;
     let mode = DSOCapture::get_trigger_mode();
+
     match state {
         DsoAdcState::Idle | DsoAdcState::Warmup => {
-            match mode {
-                TriggerMode::Rising => {
-                    *mn = trig_adc;
-                    *mx = 4095;
-                }
-                TriggerMode::Falling => {
-                    *mn = 0;
-                    *mx = trig_adc;
-                }
-                TriggerMode::Both | TriggerMode::Run => {
-                    *mn = trig_adc;
-                    *mx = trig_adc;
-                }
-            }
-            DsoAdcState::Arming
+            let (mn, mx) = match mode {
+                TriggerMode::Rising => (trig_adc, max_u16),
+                TriggerMode::Falling => (0, trig_adc),
+                TriggerMode::Both | TriggerMode::Run => (trig_adc, trig_adc),
+            };
+            (DsoAdcState::Arming, mn, mx)
         }
         DsoAdcState::Arming => {
-            match mode {
-                TriggerMode::Rising => {
-                    *mn = 0;
-                    *mx = trig_adc;
-                }
-                TriggerMode::Falling => {
-                    *mn = trig_adc;
-                    *mx = 4095;
-                }
-                TriggerMode::Both | TriggerMode::Run => {
-                    *mn = trig_adc;
-                    *mx = trig_adc;
-                }
-            }
-            DsoAdcState::Armed
+            let (mn, mx) = match mode {
+                TriggerMode::Rising => (0, trig_adc),
+                TriggerMode::Falling => (trig_adc, max_u16),
+                TriggerMode::Both | TriggerMode::Run => (trig_adc, trig_adc),
+            };
+            (DsoAdcState::Armed, mn, mx)
         }
-        _ => DsoAdcState::Armed,
+        DsoAdcState::Arming2 | DsoAdcState::Armed | DsoAdcState::Triggered => {
+            (DsoAdcState::Armed, 0, max_u16)
+        }
     }
+}
+
+#[inline]
+fn current_adc_offset() -> i32 {
+    let is_ac = i32::from(unsafe { DSO_CAPTURE_COUPLING_AC });
+    let offset = unsafe { cpp_get_offset(is_ac) };
+    if offset == 0 {
+        ADC_NOMINAL_MID_OFFSET
+    } else {
+        offset
+    }
+}
+
+#[inline]
+fn effective_multiplier() -> f32 {
+    let raw_mul = unsafe { cpp_get_multiplier() };
+    let vcc_mv = f32::from_bits(VCC_MV_BITS.load(Ordering::Relaxed));
+    raw_mul * (vcc_mv / MV_TO_ADC_SCALE_DENOM)
 }
 
 fn volt_to_adc_value(v: f32) -> i32 {
-    let mul = unsafe { cpp_get_multiplier() };
-    let is_ac = i32::from(unsafe { DSO_CAPTURE_COUPLING_AC });
-    let mut offset = unsafe { cpp_get_offset(is_ac) };
-    if offset == 0 {
-        offset = 2048;
-    }
-    if mul.abs() < 1e-9 {
+    let mul = effective_multiplier();
+    let offset = current_adc_offset();
+    if mul.abs() < MIN_VALID_MULTIPLIER {
         return offset;
     }
-    ((v / mul) as i32 + offset).clamp(0, 4095)
+    ((v / mul) as i32 + offset).clamp(ADC_MIN_COUNTS, ADC_MAX_COUNTS)
+}
+
+fn refresh_trigger_adc() {
+    let v = DSOCapture::get_trigger_voltage();
+    TRIGGER_ADC.store(volt_to_adc_value(v), Ordering::Release);
 }
 
 #[unsafe(no_mangle)]
@@ -437,42 +570,51 @@ pub extern "C" fn rs_dso_capture_initialize(pin: u32) {
         internalAdcBuffer = (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
         let _ = cpp_pre_compute_multiplier();
     }
-    let mut adc = RsDsoAdc::new(0, 3, 3);
-    adc.set_callbacks((&raw const ADC_CAPTURE_CBS).cast::<c_void>());
-    adc.set_cb(Some(adc_capture_done_cb));
-    adc.set_source(TimeBase::Ms1.sampling_fq(), pin, 0, 0, 0);
+    compute_time_adc_table();
+
+    let adc = RsDsoAdc::new(ADC0_INSTANCE, TIMER_ADC_ID, TIMER_ADC_CHANNEL);
+    VCC_MV_BITS.store(adc.vcc_mv().to_bits(), Ordering::Relaxed);
     RUST_ADC.init(adc);
+
+    RUST_ADC.try_with(|adc| {
+        adc.set_rust_callbacks(&ADC_CAPTURE_CBS);
+        adc.set_rust_done_cb(Some(adc_capture_done_cb));
+    });
+    apply_time_base_to_adc(TimeBase::Ms1, pin);
+    refresh_trigger_adc();
 }
 
 pub struct DSOCapture;
 
 impl DSOCapture {
-    /// Precompute input gain multipliers assuming nominal 3300 mV VCC when NVM is bypassed.
+    /// Precompute input gain multipliers from `DSOInputGain` resistor dividers.
     pub fn init_default_gain_multipliers() {
         unsafe {
             let _ = cpp_pre_compute_multiplier();
         }
+        refresh_trigger_adc();
     }
 
     pub fn start_capture(samples: i32) {
-        let nb = samples.clamp(1, (DSO_CAPTURE_INTERNAL_BUFFER_SIZE / 2) as i32);
+        let max_samples = (DSO_CAPTURE_INTERNAL_BUFFER_SIZE / 2) as i32;
+        let nb = samples.clamp(1, max_samples) as usize;
         unsafe {
-            DSO_CAPTURE_NB = nb;
+            DSO_CAPTURE_NB = nb as i32;
         }
         RUST_ADC.try_with(|adc| {
             match Self::state() {
                 CaptureState::Running | CaptureState::Done => adc.stop_capture(),
                 CaptureState::Stopped => {}
             }
-            adc.set_cb(Some(adc_capture_done_cb));
+            adc.set_rust_done_cb(Some(adc_capture_done_cb));
             CAPTURE_STATE.store(CaptureState::Running as i32, Ordering::Release);
-            let buf = (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
+            let buf = internal_adc_buf_mut();
             match Self::get_trigger_mode() {
                 TriggerMode::Run => {
-                    adc.start_dma_transfer(nb, buf);
+                    adc.start_dma_slice(&mut buf[..nb]);
                 }
                 TriggerMode::Rising | TriggerMode::Falling | TriggerMode::Both => {
-                    adc.start_triggered_dma(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32, buf);
+                    adc.start_triggered_slice(buf);
                 }
             }
         });
@@ -488,9 +630,7 @@ impl DSOCapture {
             DSO_CAPTURE_TIME_BASE = tb as i32;
         }
         let pin = CAPTURE_PIN.load(Ordering::Relaxed);
-        RUST_ADC.try_with(|adc| {
-            adc.set_source(tb.sampling_fq(), pin, 0, 0, 0);
-        });
+        apply_time_base_to_adc(tb, pin);
     }
 
     pub fn get_time_base() -> TimeBase {
@@ -516,7 +656,9 @@ impl DSOCapture {
 
     pub fn set_voltage_range(range: VoltageRange) -> bool {
         CURRENT_VOLTAGE_RANGE.store(range as i32, Ordering::Release);
-        unsafe { cpp_set_gain_range(range.gain_range()) }
+        let ok = unsafe { cpp_set_gain_range(range.gain_range()) };
+        refresh_trigger_adc();
+        ok
     }
 
     pub fn get_voltage_range() -> VoltageRange {
@@ -540,59 +682,46 @@ impl DSOCapture {
     }
 
     pub fn get_data(out_min: &mut f32, out_max: &mut f32) -> i32 {
-        unsafe {
-            let nb = DSO_CAPTURE_NB.clamp(0, 240) as usize;
-            if nb == 0 {
-                *out_min = 0.0;
-                *out_max = 0.0;
-                return 0;
-            }
-
-            let is_ac = i32::from(DSO_CAPTURE_COUPLING_AC);
-            let mut offset = cpp_get_offset(is_ac);
-            if offset == 0 {
-                offset = 2048; // Nominal mid-rail offset when uncalibrated
-            }
-            // Note: `cpp_pre_compute_multiplier()` stores `G3 / (G1 * G2 * G4)`.
-            // Without `postComputeMultiplier()` (which divides by 4095*1000/fvcc),
-            // detect whether `mu` was applied; if raw (> 0.01), scale by 3.3 / 4095.0.
-            let raw_mul = cpp_get_multiplier();
-            let multiplier = if raw_mul > 0.02 {
-                raw_mul * (3.3 / 4095.0)
-            } else if raw_mul == 0.0 {
-                0.0
-            } else {
-                raw_mul
-            };
-
-            let start = if Self::get_trigger_mode() != TriggerMode::Run {
-                let trig = TRIGGER_LOCATION.load(Ordering::Acquire);
-                ((trig - (nb as i32) / 2).rem_euclid(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32))
-                    as usize
-            } else {
-                0
-            };
-
-            let mut mmin = 4095i32;
-            let mut mmax = 0i32;
-            for i in 0..nb {
-                let idx = (start + i) % DSO_CAPTURE_INTERNAL_BUFFER_SIZE;
-                let adc = INTERNAL_ADC_BUF_STORAGE[idx] as i32;
-                if adc < mmin {
-                    mmin = adc;
-                }
-                if adc > mmax {
-                    mmax = adc;
-                }
-                let v = ((adc - offset) as f32) * multiplier;
-                if !captureBuffer.is_null() {
-                    *captureBuffer.add(i) = v;
-                }
-            }
-            *out_min = ((mmin - offset) as f32) * multiplier;
-            *out_max = ((mmax - offset) as f32) * multiplier;
-            nb as i32
+        let nb = (unsafe { DSO_CAPTURE_NB }).clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
+        if nb == 0 {
+            *out_min = 0.0;
+            *out_max = 0.0;
+            return 0;
         }
+
+        let offset = current_adc_offset();
+        let multiplier = effective_multiplier();
+
+        let start = if Self::get_trigger_mode() != TriggerMode::Run {
+            let trig = TRIGGER_LOCATION.load(Ordering::Acquire);
+            ((trig - (nb as i32) / 2).rem_euclid(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32)) as usize
+        } else {
+            0
+        };
+
+        let adc_buf = internal_adc_buf();
+        let mut out_buf = capture_output_slice_mut(nb);
+        let mut mmin = ADC_MAX_COUNTS;
+        let mut mmax = ADC_MIN_COUNTS;
+
+        for i in 0..nb {
+            let idx = (start + i) % DSO_CAPTURE_INTERNAL_BUFFER_SIZE;
+            let adc = adc_buf[idx] as i32;
+            if adc < mmin {
+                mmin = adc;
+            }
+            if adc > mmax {
+                mmax = adc;
+            }
+            let v = ((adc - offset) as f32) * multiplier;
+            if let Some(dst) = out_buf.as_deref_mut() {
+                dst[i] = v;
+            }
+        }
+
+        *out_min = ((mmin - offset) as f32) * multiplier;
+        *out_max = ((mmax - offset) as f32) * multiplier;
+        nb as i32
     }
 
     pub fn capture_buffer_ptr() -> *const f32 {
@@ -600,11 +729,11 @@ impl DSOCapture {
     }
 
     pub fn get_max_voltage_value() -> f32 {
-        116.0 / Self::get_volt_to_pix()
+        MAX_DISPLAY_SATURATION_PIXELS / Self::get_volt_to_pix()
     }
 
     pub fn get_min_voltage_value() -> f32 {
-        44.0 / Self::get_volt_to_pix()
+        MIN_DISPLAY_SWING_PIXELS / Self::get_volt_to_pix()
     }
 
     pub fn compute_frequency() -> i32 {
@@ -663,6 +792,7 @@ impl DSOCapture {
         unsafe {
             DSO_CAPTURE_COUPLING_AC = is_ac;
         }
+        refresh_trigger_adc();
     }
 }
 

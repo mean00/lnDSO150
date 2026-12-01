@@ -23,6 +23,7 @@ impl AutoSetup {
         &AUTO_SEM
     }
     fn start(&mut self) {
+        let _ = Self::sem().try_take();
         DSOCapture::stop_capture();
         DSOCapture::set_cb(Some(rs_auto_setup_cb));
         DSODisplay::draw_auto_setup();
@@ -92,6 +93,7 @@ impl AutoSetup {
         DSOCapture::set_time_base(tb);
 
         loop {
+            let _ = Self::sem().try_take();
             DSOCapture::start_capture(240);
             Self::sem().take();
             let fq = DSOCapture::compute_frequency();
@@ -143,5 +145,5 @@ pub fn run_auto_setup() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_auto_setup_cb() {
-    AutoSetup::sem().give();
+    AutoSetup::sem().give_from_isr();
 }
