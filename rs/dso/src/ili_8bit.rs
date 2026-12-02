@@ -20,11 +20,12 @@
 //!    task forever, which is what used to happen here.
 
 use core::ptr::write_volatile;
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 use ili9341::access::Ili9341Access;
 use ili9341::ili9341_cmds::{
     FAKE_DELAY_COMMAND, ILI9341_MADCTL, ILI9341_MADCTL_BGR, ILI9341_MADCTL_MV,
-    ILI9341_MADCTL_MX, ILI9341_MADCTL_MY, ST7735_CASET, ST7735_RAMWR, ST7735_RASET,
+    ILI9341_MADCTL_MX, ILI9341_MADCTL_MY, ILI9341_MADCTL_RGB, ST7735_CASET, ST7735_RAMWR,
+    ST7735_RASET,
 };
 use ili9341::ili9341_init_sequence::{DSO_RESET, DSO_WAKEUP};
 use rust_esprit::{Pin, delay_ms, delay_us};
@@ -39,14 +40,44 @@ const CHIP_ID_ILI9341: u16 = 0x9341;
 const CHIP_ID_ST7789_RAW: u16 = 0x8552;
 const CHIP_ID_ST7789: u16 = 0x7789;
 
-static LCD_CHIP_ID: AtomicU16 = AtomicU16::new(0);
+#[repr(u8)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum LcdChip {
+    Unknown = 0,
+    Ili9341 = 1,
+    St7789 = 2,
+}
+
+impl LcdChip {
+    const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Ili9341,
+            2 => Self::St7789,
+            _ => Self::Unknown,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ili9341 => "ILI9341",
+            Self::St7789 => "ST7789",
+            Self::Unknown => "?????",
+        }
+    }
+
+    const fn chip_id(self) -> u16 {
+        match self {
+            Self::Ili9341 => CHIP_ID_ILI9341,
+            Self::St7789 => CHIP_ID_ST7789,
+            Self::Unknown => 0,
+        }
+    }
+}
+
+static LCD_CHIP: AtomicU8 = AtomicU8::new(LcdChip::Unknown as u8);
 
 pub fn lcd_screen_id() -> &'static str {
-    match LCD_CHIP_ID.load(Ordering::Relaxed) {
-        CHIP_ID_ILI9341 => "ILI9341",
-        CHIP_ID_ST7789 => "ST7789",
-        _ => "?????",
-    }
+    LcdChip::from_u8(LCD_CHIP.load(Ordering::Relaxed)).as_str()
 }
 
 #[derive(Copy, Clone)]
@@ -92,6 +123,7 @@ pub struct Ili8BitAccess {
     bop: *mut u32,
     /// `data_begin()`/`data_end()` nesting depth, see module doc.
     depth: u32,
+    chip: LcdChip,
 }
 
 impl Ili8BitAccess {
@@ -106,6 +138,7 @@ impl Ili8BitAccess {
             port_b,
             bop: (base + 0x10) as *mut u32,
             depth: 0,
+            chip: LcdChip::Unknown,
         };
         s.cs.set_high();
         s.rs.set_high();
@@ -115,7 +148,9 @@ impl Ili8BitAccess {
         delay_ms(10);
         s.reset.set_high();
         delay_ms(50);
-        LCD_CHIP_ID.store(s.detect_chip_id(), Ordering::Release);
+        let chip = s.detect_chip();
+        s.chip = chip;
+        LCD_CHIP.store(chip as u8, Ordering::Release);
         s.send_init_sequence(DSO_RESET);
         s.send_init_sequence(DSO_WAKEUP);
         s
@@ -154,16 +189,16 @@ impl Ili8BitAccess {
         v
     }
 
-    fn detect_chip_id(&mut self) -> u16 {
+    fn detect_chip(&mut self) -> LcdChip {
         let d3 = (self.read_register32(LCD_REG_ID4) & 0xFFFF) as u16;
         if d3 == CHIP_ID_ILI9341 {
-            return CHIP_ID_ILI9341;
+            return LcdChip::Ili9341;
         }
         let r04 = (self.read_register32(LCD_REG_ID123) & 0xFFFF) as u16;
         if r04 == CHIP_ID_ST7789_RAW {
-            return CHIP_ID_ST7789;
+            return LcdChip::St7789;
         }
-        0
+        LcdChip::Unknown
     }
 
     fn send_init_sequence(&mut self, seq: &[u8]) {
@@ -252,6 +287,10 @@ impl Ili8BitAccess {
 }
 
 impl Ili9341Access for Ili8BitAccess {
+    fn get_chip_id(&mut self) -> u16 {
+        self.chip.chip_id()
+    }
+
     fn send_byte(&mut self, b: u8) {
         self.write_bus(b);
     }
@@ -262,20 +301,35 @@ impl Ili9341Access for Ili8BitAccess {
     }
 
     fn update_hw_rotation(&mut self, rotation: usize) {
-        // Same table as `ln8bit9341::updateHwRotation()` for a 0x9341 panel,
-        // except for the colour order: the DSO150 panel is wired BGR, so the
-        // controller has to swap R/B for us. The Rust side uses standard RGB565
-        // constants (`ILI_RED = 0xF800` in `dso_display.rs`), whereas the C++
-        // driver encoded the same panel with swapped constants
-        // (`ILI_MK_COLOR(b, g, r)`) and MADCTL_RGB -- both are one swap.
-        // (The C++ driver also probes the chip id to support the 0x7789; this
-        // driver does not, `get_chip_id()` defaults to 0x9341.)
-        let madctl = match rotation & 3 {
-            1 => ILI9341_MADCTL_MX | ILI9341_MADCTL_MY | ILI9341_MADCTL_MV,
-            2 => ILI9341_MADCTL_MX,
-            3 => ILI9341_MADCTL_MV,
-            _ => ILI9341_MADCTL_MY,
-        } | ILI9341_MADCTL_BGR;
+        // Orientation matches `ln8bit9341::updateHwRotation()` for both 0x9341
+        // and 0x7789. For colour order, Rust uses standard RGB565 constants
+        // everywhere (`0xF800` = red):
+        // - DSO150 ILI9341 panels are wired BGR -> set `MADCTL_BGR` so the
+        //   controller swaps R/B in hardware.
+        // - DSO150 ST7789 panels are wired RGB (C++ swapped R/B in software
+        //   via `colorMap()` while sending `MADCTL_RGB`) -> set `MADCTL_RGB`
+        //   so standard RGB565 colours (including `send_column` waveforms) need
+        //   no software swap.
+        let madctl = match self.chip {
+            LcdChip::St7789 => {
+                let orient = match rotation & 3 {
+                    1 => ILI9341_MADCTL_MY | ILI9341_MADCTL_MV,
+                    2 => 0,
+                    3 => ILI9341_MADCTL_MX | ILI9341_MADCTL_MV,
+                    _ => ILI9341_MADCTL_MX | ILI9341_MADCTL_MY,
+                };
+                orient | ILI9341_MADCTL_RGB
+            }
+            LcdChip::Ili9341 | LcdChip::Unknown => {
+                let orient = match rotation & 3 {
+                    1 => ILI9341_MADCTL_MX | ILI9341_MADCTL_MY | ILI9341_MADCTL_MV,
+                    2 => ILI9341_MADCTL_MX,
+                    3 => ILI9341_MADCTL_MV,
+                    _ => ILI9341_MADCTL_MY,
+                };
+                orient | ILI9341_MADCTL_BGR
+            }
+        };
         self.bus_begin();
         self.write_cmd(ILI9341_MADCTL);
         self.write_bus(madctl);
