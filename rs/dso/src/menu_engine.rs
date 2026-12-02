@@ -326,7 +326,7 @@ impl MenuEngine {
             );
             tft.set_font_size(FontFamily::SmallFont);
             tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
-            let val_x = print_right_clamped(tft, val_right, text_y, val, 145);
+            let val_x = print_right_clamped(tft, val_right, text_y, val, 195);
 
             tft.set_text_color(TEXT_MUTED, BG_PANEL);
             let max_key_w = val_x.saturating_sub(key_x + 10);

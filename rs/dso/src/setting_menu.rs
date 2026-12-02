@@ -59,7 +59,7 @@ struct MenuRow {
     action: MenuAction,
 }
 
-const TOP_ROWS: [MenuRow; 5] = [
+const TOP_ROWS: [MenuRow; 4] = [
     MenuRow {
         label: "Test signal",
         action: MenuAction::Sub(PageId::TestSignal),
@@ -75,10 +75,6 @@ const TOP_ROWS: [MenuRow; 5] = [
     MenuRow {
         label: "Misc",
         action: MenuAction::Sub(PageId::Misc),
-    },
-    MenuRow {
-        label: "Info",
-        action: MenuAction::Sub(PageId::Info),
     },
 ];
 
@@ -149,22 +145,97 @@ const CAL_ROWS: [MenuRow; 3] = [
     },
 ];
 
-const MISC_ROWS: [MenuRow; 2] = [
+const MISC_ROWS: [MenuRow; 3] = [
     MenuRow {
-        label: "Format data",
-        action: MenuAction::Call(DsoCalibrate::format_nvm),
+        label: "Info",
+        action: MenuAction::Sub(PageId::Info),
     },
     MenuRow {
         label: "VCC ADC",
         action: MenuAction::Call(DsoCalibrate::vcc_adc_menu),
     },
+    MenuRow {
+        label: "Format data",
+        action: MenuAction::Call(DsoCalibrate::format_nvm),
+    },
 ];
 
-const INFO_PAIRS: [(&str, &str); 3] = [
-    ("MCU", "GD32F303"),
-    ("Firmware", "0.6 rs"),
-    ("Display", "ILI9341"),
-];
+const DSO_VERSION_PREFIX: &[u8] = b"2.4 ";
+const DSO_VERSION_SUFFIX: &[u8] = b" rs";
+
+fn push_bytes(dst: &mut [u8], pos: &mut usize, src: &[u8]) {
+    for &b in src {
+        if *pos < dst.len() {
+            dst[*pos] = b;
+            *pos += 1;
+        }
+    }
+}
+
+fn push_u32(dst: &mut [u8], pos: &mut usize, mut val: u32) {
+    let mut tmp = [0u8; 10];
+    let mut n = 0;
+    if val == 0 {
+        tmp[0] = b'0';
+        n = 1;
+    } else {
+        while val > 0 {
+            tmp[n] = b'0' + (val % 10) as u8;
+            val /= 10;
+            n += 1;
+        }
+    }
+    while n > 0 {
+        n -= 1;
+        push_bytes(dst, pos, &[tmp[n]]);
+    }
+}
+
+fn draw_live_info_card() {
+    #[cfg(target_arch = "arm")]
+    let mcu_str = unsafe {
+        core::ffi::CStr::from_ptr(rust_esprit::rs_gd32fx::cpuid::id_as_string())
+            .to_str()
+            .unwrap_or("????")
+    };
+    #[cfg(not(target_arch = "arm"))]
+    let mcu_str = "????";
+
+    #[cfg(target_arch = "arm")]
+    let (mhz, ram_kb) = {
+        let hz = rust_esprit::rs_rcu_bluepill::sysclk_gd32fx::SystemCoreClock
+            .load(core::sync::atomic::Ordering::Relaxed);
+        let ram = rust_esprit::rs_gd32fx::cpuid::ram_size().max(0) as u32;
+        (hz / 1_000_000, ram)
+    };
+    #[cfg(not(target_arch = "arm"))]
+    let (mhz, ram_kb) = (0u32, 0u32);
+
+    let mut clk_buf = [0u8; 24];
+    let mut clk_len = 0usize;
+    push_u32(&mut clk_buf, &mut clk_len, mhz);
+    push_bytes(&mut clk_buf, &mut clk_len, b"MHz / ");
+    push_u32(&mut clk_buf, &mut clk_len, ram_kb);
+    push_bytes(&mut clk_buf, &mut clk_len, b"kB");
+    let clk_str = core::str::from_utf8(&clk_buf[..clk_len]).unwrap_or("");
+
+    let mut fw_buf = [0u8; 24];
+    let mut fw_len = 0usize;
+    push_bytes(&mut fw_buf, &mut fw_len, DSO_VERSION_PREFIX);
+    if let Some(rev) = option_env!("LN_GIT_REV") {
+        push_bytes(&mut fw_buf, &mut fw_len, rev.as_bytes());
+    }
+    push_bytes(&mut fw_buf, &mut fw_len, DSO_VERSION_SUFFIX);
+    let fw_str = core::str::from_utf8(&fw_buf[..fw_len]).unwrap_or("");
+
+    let pairs = [
+        ("MCU", mcu_str),
+        ("Clk / RAM", clk_str),
+        ("Firmware", fw_str),
+        ("Display", crate::ili_8bit::lcd_screen_id()),
+    ];
+    MenuEngine::draw_info_card(&pairs);
+}
 
 fn page_info(page: PageId) -> (&'static str, &'static str, &'static [MenuRow]) {
     match page {
@@ -175,7 +246,7 @@ fn page_info(page: PageId) -> (&'static str, &'static str, &'static [MenuRow]) {
         PageId::Calibration => ("Calibration", "Main Menu", &CAL_ROWS),
         PageId::Control => ("Control", "Main Menu", &CTRL_ROWS),
         PageId::Misc => ("Misc", "Main Menu", &MISC_ROWS),
-        PageId::Info => ("Information", "About", &[]),
+        PageId::Info => ("Information", "Misc", &[]),
     }
 }
 
@@ -218,7 +289,7 @@ fn redraw_page(page: PageId, current: usize) {
     MenuEngine::clear_body();
     MenuEngine::print_header(title, breadcrumb);
     if page == PageId::Info {
-        MenuEngine::draw_info_card(&INFO_PAIRS);
+        draw_live_info_card();
         return;
     }
     for (i, row) in rows.iter().enumerate() {

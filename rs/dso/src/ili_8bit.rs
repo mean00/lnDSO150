@@ -20,15 +20,34 @@
 //!    task forever, which is what used to happen here.
 
 use core::ptr::write_volatile;
+use core::sync::atomic::{AtomicU16, Ordering};
 use ili9341::access::Ili9341Access;
 use ili9341::ili9341_cmds::{
     FAKE_DELAY_COMMAND, ILI9341_MADCTL, ILI9341_MADCTL_BGR, ILI9341_MADCTL_MV,
     ILI9341_MADCTL_MX, ILI9341_MADCTL_MY, ST7735_CASET, ST7735_RAMWR, ST7735_RASET,
 };
 use ili9341::ili9341_init_sequence::{DSO_RESET, DSO_WAKEUP};
-use rust_esprit::{Pin, delay_ms};
+use rust_esprit::{Pin, delay_ms, delay_us};
 
 use crate::port_arbiter::PortArbiter;
+
+const GPIO_CTL0_INPUT_PULL: u32 = 0x8888_8888;
+const GPIO_CTL0_OUTPUT_50MHZ: u32 = 0x3333_3333;
+const LCD_REG_ID123: u8 = 0x04;
+const LCD_REG_ID4: u8 = 0xD3;
+const CHIP_ID_ILI9341: u16 = 0x9341;
+const CHIP_ID_ST7789_RAW: u16 = 0x8552;
+const CHIP_ID_ST7789: u16 = 0x7789;
+
+static LCD_CHIP_ID: AtomicU16 = AtomicU16::new(0);
+
+pub fn lcd_screen_id() -> &'static str {
+    match LCD_CHIP_ID.load(Ordering::Relaxed) {
+        CHIP_ID_ILI9341 => "ILI9341",
+        CHIP_ID_ST7789 => "ST7789",
+        _ => "?????",
+    }
+}
 
 #[derive(Copy, Clone)]
 struct FastPin {
@@ -68,6 +87,7 @@ pub struct Ili8BitAccess {
     wr: FastPin,
     rd: FastPin,
     reset: FastPin,
+    port_b: u32,
     /// Port B bit operate register: one store writes the 8 data lines.
     bop: *mut u32,
     /// `data_begin()`/`data_end()` nesting depth, see module doc.
@@ -83,6 +103,7 @@ impl Ili8BitAccess {
             wr: FastPin::new(wr),
             rd: FastPin::new(rd),
             reset: FastPin::new(reset),
+            port_b,
             bop: (base + 0x10) as *mut u32,
             depth: 0,
         };
@@ -93,10 +114,56 @@ impl Ili8BitAccess {
         s.reset.set_low();
         delay_ms(10);
         s.reset.set_high();
-        delay_ms(10);
+        delay_ms(50);
+        LCD_CHIP_ID.store(s.detect_chip_id(), Ordering::Release);
         s.send_init_sequence(DSO_RESET);
         s.send_init_sequence(DSO_WAKEUP);
         s
+    }
+
+    fn read8(&self) -> u8 {
+        self.rd.set_low();
+        delay_us(10);
+        let val = (rs_gpio_bluepill::read_port(self.port_b) & 0xFF) as u8;
+        delay_us(10);
+        self.rd.set_high();
+        delay_us(10);
+        val
+    }
+
+    fn read_register32(&mut self, reg: u8) -> u32 {
+        let ctl0 = rs_gpio_bluepill::port_direction_register(self.port_b);
+        self.bus_begin();
+        unsafe { write_volatile(ctl0, GPIO_CTL0_OUTPUT_50MHZ) };
+        self.rs.set_low();
+        self.write_bus(0);
+        self.write_bus(reg);
+        // Switch PB0..PB7 to input pull-down (clear ODR bits 0..7 via BOP[23:16]).
+        unsafe {
+            write_volatile(self.bop, 0x00FF_0000);
+            write_volatile(ctl0, GPIO_CTL0_INPUT_PULL);
+        }
+        self.rs.set_high();
+        delay_us(50);
+        let mut v = 0u32;
+        for _ in 0..4 {
+            v = (v << 8) | (self.read8() as u32);
+        }
+        unsafe { write_volatile(ctl0, GPIO_CTL0_OUTPUT_50MHZ) };
+        self.bus_end();
+        v
+    }
+
+    fn detect_chip_id(&mut self) -> u16 {
+        let d3 = (self.read_register32(LCD_REG_ID4) & 0xFFFF) as u16;
+        if d3 == CHIP_ID_ILI9341 {
+            return CHIP_ID_ILI9341;
+        }
+        let r04 = (self.read_register32(LCD_REG_ID123) & 0xFFFF) as u16;
+        if r04 == CHIP_ID_ST7789_RAW {
+            return CHIP_ID_ST7789;
+        }
+        0
     }
 
     fn send_init_sequence(&mut self, seq: &[u8]) {

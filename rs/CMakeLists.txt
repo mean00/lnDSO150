@@ -25,7 +25,13 @@ endif()
 if(USE_SMALLFOOTPRINT)
   corrosion_set_env_vars(
     dso_wrapper
+    "LN_GIT_REV=${git_rev}"
     "CARGO_PROFILE_DEV_OPT_LEVEL=z"
     "CARGO_PROFILE_RELEASE_OPT_LEVEL=z"
+  )
+else()
+  corrosion_set_env_vars(
+    dso_wrapper
+    "LN_GIT_REV=${git_rev}"
   )
 endif()
