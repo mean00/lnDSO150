@@ -1,6 +1,6 @@
 //! Pure Rust implementation of `DSOCapture` (`capture/dso_capture.cpp`).
 
-use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use rs_timer_bluepill::registers::{TIMER_CHANNEL_3, TIMER_INSTANCE_3};
 use rust_esprit::ConstSingleton;
 use rust_esprit::rs_rcu_bluepill::{AdcPrescaler, Peripheral, get_clock};
@@ -12,12 +12,13 @@ pub type CaptureCb = unsafe extern "C" fn();
 pub const NB_CAPTURE_VOLTAGE: i32 = 11;
 pub const NB_TIME_BASES: usize = 12;
 pub const NB_GAIN_RANGES: usize = 12;
-pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 1024;
+/// `240` displayed samples (`120` pre + `120` post) + `16` ISR stop-guard slots.
+pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 256;
+const NUM_PING_PONG_BUFFERS: usize = 2;
 
 const DISPLAY_WAVEFORM_SAMPLES: usize = 240;
 const PIXELS_PER_DIV: i32 = 20;
 const US_PER_SEC_PIXELS: i32 = PIXELS_PER_DIV * 1_000_000;
-const QUARTER_BUFFER_DIV: i32 = PIXELS_PER_DIV * 4;
 
 const ADC0_INSTANCE: u32 = 0;
 const TIMER_ADC_ID: u32 = TIMER_INSTANCE_3;
@@ -26,19 +27,22 @@ const LN_VENDOR_GD: u32 = 2;
 
 const ADC_MIN_COUNTS: i32 = 0;
 const ADC_MAX_COUNTS: i32 = 4095;
-const ADC_HYSTERESIS_COUNTS: i32 = 5;
-const ADC_SAFE_MIN_COUNTS: i32 = 1;
-const ADC_SAFE_MAX_COUNTS: i32 = 4094;
+const ADC_HYSTERESIS_COUNTS: i32 = 8;
+const ADC_LOW_CLAMP_MIN: i32 = 1;
+const ADC_LOW_CLAMP_MAX: i32 = 4093;
+const ADC_HIGH_CLAMP_MIN: i32 = 2;
+const ADC_HIGH_CLAMP_MAX: i32 = 4094;
+const MAX_TRIGGER_LOOKBACK: usize = 8;
 const ADC_NOMINAL_MID_OFFSET: i32 = 2048;
+
+const MAX_FREQ_EDGES: usize = 15;
+const MIN_FREQ_EDGES: usize = 3;
+const MIN_FREQ_THIRD_COUNTS: i32 = 10;
+const FREQ_SCALE: i32 = 1_000;
 
 const NOMINAL_VCC_MV: f32 = 3300.0;
 const MV_TO_ADC_SCALE_DENOM: f32 = 4095.0 * 1000.0;
 const MIN_VALID_MULTIPLIER: f32 = 1e-9;
-
-const MIN_POST_TRIGGER_DELAY_US: u32 = 20;
-const BUFFER_EIGHTHS: usize = 8;
-const BUFFER_ROUNDING_HALF: usize = 4;
-const QUARTER_IN_EIGHTHS: usize = 2;
 
 const OVERSAMPLING_PREFER_THRESHOLD: u32 = 84;
 const MAX_OVERSAMPLING_LOG2: u32 = 8;
@@ -263,29 +267,7 @@ const TIME_FQ: [i32; NB_TIME_BASES] = [
     fq_us(50_000),
 ];
 
-const fn us_to_fill_quarter(us: i32) -> u32 {
-    ((us * DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32) / QUARTER_BUFFER_DIV) as u32
-}
-
-const TIME_US_TO_FILL: [u32; NB_TIME_BASES] = [
-    us_to_fill_quarter(10),
-    us_to_fill_quarter(20),
-    us_to_fill_quarter(50),
-    us_to_fill_quarter(100),
-    us_to_fill_quarter(200),
-    us_to_fill_quarter(500),
-    us_to_fill_quarter(1_000),
-    us_to_fill_quarter(2_000),
-    us_to_fill_quarter(5_000),
-    us_to_fill_quarter(10_000),
-    us_to_fill_quarter(20_000),
-    us_to_fill_quarter(50_000),
-];
-
 unsafe extern "C" {
-    #[link_name = "_ZN10DSOCapture16computeFrequencyEv"]
-    fn cpp_compute_frequency() -> i32;
-
     #[link_name = "_ZN12DSOInputGain12setGainRangeENS_14InputGainRangeE"]
     fn cpp_set_gain_range(range: i32) -> bool;
 
@@ -306,10 +288,10 @@ unsafe extern "C" {
     static mut captureBuffer: *mut f32;
 }
 
-static mut INTERNAL_ADC_BUF_STORAGE: [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] =
-    [0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE];
+static mut INTERNAL_ADC_BUF_STORAGE: [[u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS] =
+    [[0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS];
 
-/// Matches `extern uint16_t *internalAdcBuffer;` in `capture/dso_frequency.cpp`.
+/// Kept exported for C++ link compatibility (`capture/dso_frequency.cpp`).
 #[unsafe(no_mangle)]
 pub static mut internalAdcBuffer: *mut u16 =
     (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
@@ -327,7 +309,12 @@ static CURRENT_VOLTAGE_RANGE: AtomicI32 = AtomicI32::new(VoltageRange::V1 as i32
 static TRIGGER_MODE: AtomicI32 = AtomicI32::new(TriggerMode::Run as i32);
 static TRIGGER_VOLT_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static TRIGGER_ADC: AtomicI32 = AtomicI32::new(ADC_NOMINAL_MID_OFFSET);
-static TRIGGER_LOCATION: AtomicI32 = AtomicI32::new(0);
+static DMA_BUF_IDX: AtomicUsize = AtomicUsize::new(0);
+static DMA_WAS_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static READY_BUF_IDX: AtomicUsize = AtomicUsize::new(0);
+static READY_TRIG_LOC: AtomicI32 = AtomicI32::new(0);
+static READY_WAS_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static READY_TIME_BASE: AtomicI32 = AtomicI32::new(TimeBase::Ms1 as i32);
 static CAPTURE_STATE: AtomicI32 = AtomicI32::new(CaptureState::Stopped as i32);
 static CAPTURE_CB: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 static CAPTURE_PIN: AtomicU32 = AtomicU32::new(0);
@@ -339,19 +326,21 @@ static TIME_ADC_TABLE: ConstSingleton<[TimeAdcTiming; NB_TIME_BASES]> =
 static RUST_ADC: rust_esprit::LateSingleton<RsDsoAdc> = rust_esprit::LateSingleton::empty();
 
 static ADC_CAPTURE_CBS: RustAdcCallbacks = RustAdcCallbacks {
-    get_watchdog: adc_get_watchdog,
-    lookup: adc_lookup,
-    get_delay_us: adc_get_delay_us,
+    init_watchdog: adc_init_watchdog,
+    arm_watchdog: adc_arm_watchdog,
+    refine_trigger: adc_refine_trigger,
 };
 
 #[inline(always)]
-fn internal_adc_buf_mut() -> &'static mut [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
-    unsafe { &mut *(&raw mut INTERNAL_ADC_BUF_STORAGE) }
+fn internal_adc_buf_mut(idx: usize) -> &'static mut [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
+    let slot = idx & (NUM_PING_PONG_BUFFERS - 1);
+    unsafe { &mut (&mut *(&raw mut INTERNAL_ADC_BUF_STORAGE))[slot] }
 }
 
 #[inline(always)]
-fn internal_adc_buf() -> &'static [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
-    unsafe { &*(&raw const INTERNAL_ADC_BUF_STORAGE) }
+fn internal_adc_buf(idx: usize) -> &'static [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
+    let slot = idx & (NUM_PING_PONG_BUFFERS - 1);
+    unsafe { &(&*(&raw const INTERNAL_ADC_BUF_STORAGE))[slot] }
 }
 
 #[inline(always)]
@@ -435,8 +424,16 @@ fn apply_time_base_to_adc(tb: TimeBase, pin: u32) {
 }
 
 fn adc_capture_done_cb(_nb: usize, _mid: bool, seg: usize) {
-    TRIGGER_LOCATION.store(seg as i32, Ordering::Release);
+    let dma_idx = DMA_BUF_IDX.load(Ordering::Relaxed);
+    let was_triggered = DMA_WAS_TRIGGERED.load(Ordering::Relaxed);
+    let tb_raw = unsafe { DSO_CAPTURE_TIME_BASE };
+
+    READY_BUF_IDX.store(dma_idx, Ordering::Release);
+    READY_TRIG_LOC.store(seg as i32, Ordering::Release);
+    READY_WAS_TRIGGERED.store(was_triggered, Ordering::Release);
+    READY_TIME_BASE.store(tb_raw, Ordering::Release);
     CAPTURE_STATE.store(CaptureState::Done as i32, Ordering::Release);
+
     let ptr = CAPTURE_CB.load(Ordering::Acquire);
     if !ptr.is_null() {
         let cb: CaptureCb = unsafe { core::mem::transmute::<*mut (), CaptureCb>(ptr) };
@@ -444,92 +441,128 @@ fn adc_capture_done_cb(_nb: usize, _mid: bool, seg: usize) {
     }
 }
 
-fn adc_get_delay_us(cur_loc: usize, trig_loc: usize, loop_size: usize) -> u32 {
-    if loop_size == 0 {
-        return MIN_POST_TRIGGER_DELAY_US;
-    }
-    let consumed = (cur_loc + loop_size - (trig_loc % loop_size)) & (loop_size - 1);
-    let ratio = (consumed * BUFFER_EIGHTHS + BUFFER_ROUNDING_HALF) / loop_size;
-    if ratio >= QUARTER_IN_EIGHTHS {
-        return MIN_POST_TRIGGER_DELAY_US;
-    }
-    let tb_idx = (unsafe { DSO_CAPTURE_TIME_BASE }).clamp(0, (NB_TIME_BASES - 1) as i32) as usize;
-    MIN_POST_TRIGGER_DELAY_US + TIME_US_TO_FILL[tb_idx]
+#[inline]
+fn trigger_thresholds() -> (u16, u16) {
+    let trig_adc = TRIGGER_ADC.load(Ordering::Relaxed);
+    let low = (trig_adc - ADC_HYSTERESIS_COUNTS).clamp(ADC_LOW_CLAMP_MIN, ADC_LOW_CLAMP_MAX) as u16;
+    let high =
+        (trig_adc + ADC_HYSTERESIS_COUNTS).clamp(ADC_HIGH_CLAMP_MIN, ADC_HIGH_CLAMP_MAX) as u16;
+    (low, high)
 }
 
-fn find_two_consecutive(slice: &[u16], pred: impl Fn(u16) -> bool) -> Option<usize> {
-    for i in 1..slice.len() {
-        if pred(slice[i]) && pred(slice[i - 1]) {
-            return Some(i);
+fn adc_init_watchdog(last_sample: u16) -> (DsoAdcState, u16, u16) {
+    let (low, high) = trigger_thresholds();
+    let max_u16 = ADC_MAX_COUNTS as u16;
+    match DSOCapture::get_trigger_mode() {
+        TriggerMode::Rising | TriggerMode::Run => {
+            if last_sample < low {
+                (DsoAdcState::ArmedRising, 0, high)
+            } else {
+                (DsoAdcState::ArmingRising, low, max_u16)
+            }
+        }
+        TriggerMode::Falling => {
+            if last_sample > high {
+                (DsoAdcState::ArmedFalling, low, max_u16)
+            } else {
+                (DsoAdcState::ArmingFalling, 0, high)
+            }
+        }
+        TriggerMode::Both => {
+            if last_sample < low {
+                (DsoAdcState::ArmedRising, 0, high)
+            } else if last_sample > high {
+                (DsoAdcState::ArmedFalling, low, max_u16)
+            } else {
+                (DsoAdcState::ArmingBoth, low, high)
+            }
         }
     }
-    None
 }
 
-fn adc_lookup(state: DsoAdcState, slice: &[u16]) -> Option<usize> {
-    if slice.len() < 2 {
-        return None;
-    }
-    let trig_adc = TRIGGER_ADC.load(Ordering::Relaxed);
-    let mode = DSOCapture::get_trigger_mode();
-
+fn adc_arm_watchdog(
+    state: DsoAdcState,
+    prev_sample: u16,
+    last_sample: u16,
+) -> (DsoAdcState, u16, u16) {
+    let (low, high) = trigger_thresholds();
+    let max_u16 = ADC_MAX_COUNTS as u16;
     match state {
-        DsoAdcState::Arming => match mode {
-            TriggerMode::Rising | TriggerMode::Both => {
-                let level = (trig_adc - ADC_HYSTERESIS_COUNTS).max(ADC_SAFE_MIN_COUNTS) as u16;
-                find_two_consecutive(slice, |s| s < level)
+        DsoAdcState::ArmingRising => (DsoAdcState::ArmedRising, 0, high),
+        DsoAdcState::ArmingFalling => (DsoAdcState::ArmedFalling, low, max_u16),
+        DsoAdcState::ArmingBoth => {
+            if last_sample < low {
+                (DsoAdcState::ArmedRising, 0, high)
+            } else if last_sample > high {
+                (DsoAdcState::ArmedFalling, low, max_u16)
+            } else if last_sample >= prev_sample {
+                (DsoAdcState::ArmedFalling, low, max_u16)
+            } else {
+                (DsoAdcState::ArmedRising, 0, high)
             }
-            TriggerMode::Falling => {
-                let level = (trig_adc + ADC_HYSTERESIS_COUNTS).min(ADC_SAFE_MAX_COUNTS) as u16;
-                find_two_consecutive(slice, |s| s > level)
-            }
-            TriggerMode::Run => None,
-        },
-        DsoAdcState::Armed => match mode {
-            TriggerMode::Rising | TriggerMode::Both => {
-                let level = (trig_adc + ADC_HYSTERESIS_COUNTS).min(ADC_SAFE_MAX_COUNTS) as u16;
-                find_two_consecutive(slice, |s| s >= level)
-            }
-            TriggerMode::Falling => {
-                let level = (trig_adc - ADC_HYSTERESIS_COUNTS).max(ADC_SAFE_MIN_COUNTS) as u16;
-                find_two_consecutive(slice, |s| s <= level)
-            }
-            TriggerMode::Run => None,
-        },
-        DsoAdcState::Idle
-        | DsoAdcState::Arming2
-        | DsoAdcState::Triggered
-        | DsoAdcState::Warmup => None,
+        }
+        _ => (DsoAdcState::ArmedRising, 0, high),
     }
 }
 
-fn adc_get_watchdog(state: DsoAdcState) -> (DsoAdcState, u16, u16) {
+fn adc_refine_trigger(state: DsoAdcState, ring: &[u16], cur_idx: usize) -> usize {
+    let n = ring.len();
+    if n == 0 {
+        return 0;
+    }
     let trig_adc = TRIGGER_ADC
         .load(Ordering::Relaxed)
         .clamp(ADC_MIN_COUNTS, ADC_MAX_COUNTS) as u16;
-    let max_u16 = ADC_MAX_COUNTS as u16;
-    let mode = DSOCapture::get_trigger_mode();
+    let is_rising = state != DsoAdcState::ArmedFalling;
 
-    match state {
-        DsoAdcState::Idle | DsoAdcState::Warmup => {
-            let (mn, mx) = match mode {
-                TriggerMode::Rising => (trig_adc, max_u16),
-                TriggerMode::Falling => (0, trig_adc),
-                TriggerMode::Both | TriggerMode::Run => (trig_adc, trig_adc),
-            };
-            (DsoAdcState::Arming, mn, mx)
+    let newest_idx = (cur_idx + n - 1) % n;
+    let newest = ring[newest_idx];
+
+    if is_rising {
+        if newest < trig_adc {
+            return cur_idx % n;
         }
-        DsoAdcState::Arming => {
-            let (mn, mx) = match mode {
-                TriggerMode::Rising => (0, trig_adc),
-                TriggerMode::Falling => (trig_adc, max_u16),
-                TriggerMode::Both | TriggerMode::Run => (trig_adc, trig_adc),
-            };
-            (DsoAdcState::Armed, mn, mx)
+        let mut best = newest_idx;
+        for k in 1..=MAX_TRIGGER_LOOKBACK.min(n - 1) {
+            let idx = (cur_idx + n - k) % n;
+            let prev = ring[(idx + n - 1) % n];
+            if ring[idx] >= trig_adc {
+                best = idx;
+                if prev < trig_adc {
+                    return idx;
+                }
+            } else {
+                break;
+            }
         }
-        DsoAdcState::Arming2 | DsoAdcState::Armed | DsoAdcState::Triggered => {
-            (DsoAdcState::Armed, 0, max_u16)
+        best
+    } else {
+        if newest > trig_adc {
+            return cur_idx % n;
         }
+        let mut best = newest_idx;
+        for k in 1..=MAX_TRIGGER_LOOKBACK.min(n - 1) {
+            let idx = (cur_idx + n - k) % n;
+            let prev = ring[(idx + n - 1) % n];
+            if ring[idx] <= trig_adc {
+                best = idx;
+                if prev > trig_adc {
+                    return idx;
+                }
+            } else {
+                break;
+            }
+        }
+        best
+    }
+}
+
+#[inline]
+fn ready_ring_start(nb: usize, was_triggered: bool, trig_loc: i32) -> usize {
+    if was_triggered {
+        ((trig_loc - (nb as i32) / 2).rem_euclid(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32)) as usize
+    } else {
+        0
     }
 }
 
@@ -604,8 +637,7 @@ impl DSOCapture {
     }
 
     pub fn start_capture(samples: i32) {
-        let max_samples = (DSO_CAPTURE_INTERNAL_BUFFER_SIZE / 2) as i32;
-        let nb = samples.clamp(1, max_samples) as usize;
+        let nb = samples.clamp(1, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
         unsafe {
             DSO_CAPTURE_NB = nb as i32;
         }
@@ -615,9 +647,15 @@ impl DSOCapture {
                 CaptureState::Stopped => {}
             }
             adc.set_rust_done_cb(Some(adc_capture_done_cb));
+
+            let next_idx = (READY_BUF_IDX.load(Ordering::Acquire) ^ 1) & (NUM_PING_PONG_BUFFERS - 1);
+            let mode = Self::get_trigger_mode();
+            DMA_BUF_IDX.store(next_idx, Ordering::Release);
+            DMA_WAS_TRIGGERED.store(mode != TriggerMode::Run, Ordering::Release);
             CAPTURE_STATE.store(CaptureState::Running as i32, Ordering::Release);
-            let buf = internal_adc_buf_mut();
-            match Self::get_trigger_mode() {
+
+            let buf = internal_adc_buf_mut(next_idx);
+            match mode {
                 TriggerMode::Run => {
                     adc.start_dma_slice(&mut buf[..nb]);
                 }
@@ -700,20 +738,18 @@ impl DSOCapture {
         let offset = current_adc_offset();
         let multiplier = effective_multiplier();
 
-        let start = if Self::get_trigger_mode() != TriggerMode::Run {
-            let trig = TRIGGER_LOCATION.load(Ordering::Acquire);
-            ((trig - (nb as i32) / 2).rem_euclid(DSO_CAPTURE_INTERNAL_BUFFER_SIZE as i32)) as usize
-        } else {
-            0
-        };
+        let ready_idx = READY_BUF_IDX.load(Ordering::Acquire);
+        let was_triggered = READY_WAS_TRIGGERED.load(Ordering::Acquire);
+        let trig = READY_TRIG_LOC.load(Ordering::Acquire);
+        let start = ready_ring_start(nb, was_triggered, trig);
 
-        let adc_buf = internal_adc_buf();
+        let adc_buf = internal_adc_buf(ready_idx);
         let mut out_buf = capture_output_slice_mut(nb);
         let mut mmin = ADC_MAX_COUNTS;
         let mut mmax = ADC_MIN_COUNTS;
 
         for i in 0..nb {
-            let idx = (start + i) % DSO_CAPTURE_INTERNAL_BUFFER_SIZE;
+            let idx = (start + i) & (DSO_CAPTURE_INTERNAL_BUFFER_SIZE - 1);
             let adc = adc_buf[idx] as i32;
             if adc < mmin {
                 mmin = adc;
@@ -745,7 +781,68 @@ impl DSOCapture {
     }
 
     pub fn compute_frequency() -> i32 {
-        unsafe { cpp_compute_frequency() }
+        let nb = (unsafe { DSO_CAPTURE_NB }).clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
+        if nb < 2 {
+            return 0;
+        }
+        let ready_idx = READY_BUF_IDX.load(Ordering::Acquire);
+        let was_triggered = READY_WAS_TRIGGERED.load(Ordering::Acquire);
+        let trig = READY_TRIG_LOC.load(Ordering::Acquire);
+        let tb = TimeBase::from_i32(READY_TIME_BASE.load(Ordering::Acquire)).unwrap_or(TimeBase::Ms1);
+
+        let start = ready_ring_start(nb, was_triggered, trig);
+        let ring = internal_adc_buf(ready_idx);
+        let mask = DSO_CAPTURE_INTERNAL_BUFFER_SIZE - 1;
+
+        let mut xmin = ADC_MAX_COUNTS + 1;
+        let mut xmax = ADC_MIN_COUNTS;
+        for i in 0..nb {
+            let v = ring[(start + i) & mask] as i32;
+            if v > xmax {
+                xmax = v;
+            }
+            if v < xmin {
+                xmin = v;
+            }
+        }
+        let third = (xmax - xmin) / 3;
+        if third < MIN_FREQ_THIRD_COUNTS {
+            return 0;
+        }
+        let low_threshold = xmin + third;
+        let high_threshold = xmax - third;
+
+        let mut fdelta = [0usize; MAX_FREQ_EDGES];
+        let mut nb_edges = 0usize;
+        let mut looking_for_max = false;
+
+        for i in 0..(nb - 1) {
+            if nb_edges >= MAX_FREQ_EDGES {
+                break;
+            }
+            let s0 = ring[(start + i) & mask] as i32;
+            let s1 = ring[(start + i + 1) & mask] as i32;
+            if !looking_for_max {
+                if s0 > low_threshold && s1 <= low_threshold {
+                    looking_for_max = true;
+                }
+            } else if s0 <= high_threshold && s1 > high_threshold {
+                fdelta[nb_edges] = i;
+                nb_edges += 1;
+                looking_for_max = false;
+            }
+        }
+
+        if nb_edges < MIN_FREQ_EDGES {
+            return 0;
+        }
+        let total_span = (fdelta[nb_edges - 1] - fdelta[0]) as i32;
+        let avg_period_x1000 = (FREQ_SCALE * total_span) / ((nb_edges - 1) as i32);
+        if avg_period_x1000 <= 0 {
+            return 0;
+        }
+        let sampling_fq = tb.sampling_fq() as f32;
+        ((sampling_fq * (FREQ_SCALE as f32)) / (avg_period_x1000 as f32)) as i32
     }
 
     pub fn time_base_to_frequency(tb: TimeBase) -> i32 {

@@ -5,7 +5,8 @@
 
 use alloc::boxed::Box;
 use core::ffi::c_void;
-use core::ptr::{read_volatile, write_volatile};
+use core::ptr::{null_mut, read_volatile, write_volatile};
+use core::sync::atomic::{AtomicPtr, Ordering};
 use rs_adc_bluepill::pin_to_adc_channel;
 use rs_adc_bluepill::registers::{
     ADC_CTL0_DISRC, ADC_CTL0_RWDEN, ADC_CTL0_SM, ADC_CTL0_WDCHSEL_MASK, ADC_CTL0_WDEIE,
@@ -57,21 +58,45 @@ const COMBO_T1_CH1: u32 = 11;
 const COMBO_T2_TRGO: u32 = 20;
 const COMBO_T3_CH3: u32 = 33;
 
+const LN_IRQ_ADC0_1_NUM: i32 = 18;
+const ADC_WATCHDOG_IRQ_PRIO: i32 = 3;
+/// Post-trigger samples to capture (`120` displayed samples + `1` sample completion cushion).
+const POST_TRIGGER_TARGET_SAMPLES: usize = 121;
+const US_PER_SEC_U64: u64 = 1_000_000;
+
+static ACTIVE_ADC_PTR: AtomicPtr<RsDsoAdc> = AtomicPtr::new(null_mut());
+
+unsafe extern "C" {
+    #[link_name = "\u{1}_Z17lnEnableInterruptRK5LnIRQ"]
+    fn ln_enable_interrupt(irq: *const i32);
+
+    #[link_name = "\u{1}_Z18lnDisableInterruptRK5LnIRQ"]
+    fn ln_disable_interrupt(irq: *const i32);
+
+    #[link_name = "\u{1}_Z21lnSetInterruptHandlerRK5LnIRQPFvvE"]
+    fn ln_set_interrupt_handler(irq: *const i32, handler: Option<unsafe extern "C" fn()>);
+
+    #[link_name = "\u{1}_Z16lnIrqSetPriorityRK5LnIRQi"]
+    fn ln_irq_set_priority(irq: *const i32, prio: i32);
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DsoAdcState {
     Idle = 0,
-    Arming = 1,
-    Arming2 = 2,
-    Armed = 3,
-    Triggered = 4,
-    Warmup = 8,
+    ArmingRising = 1,
+    ArmingFalling = 2,
+    ArmedRising = 3,
+    ArmedFalling = 4,
+    ArmingBoth = 5,
+    Triggered = 6,
+    PreFill = 8,
 }
 
 pub struct RustAdcCallbacks {
-    pub get_watchdog: fn(DsoAdcState) -> (DsoAdcState, u16, u16),
-    pub lookup: fn(DsoAdcState, &[u16]) -> Option<usize>,
-    pub get_delay_us: fn(usize, usize, usize) -> u32,
+    pub init_watchdog: fn(last_sample: u16) -> (DsoAdcState, u16, u16),
+    pub arm_watchdog: fn(state: DsoAdcState, prev_sample: u16, last_sample: u16) -> (DsoAdcState, u16, u16),
+    pub refine_trigger: fn(state: DsoAdcState, ring: &[u16], cur_idx: usize) -> usize,
 }
 
 #[repr(C)]
@@ -166,6 +191,7 @@ pub struct RsDsoAdc {
     timer_idx: u32,
     timer_channel: u32,
     fq: u32,
+    sample_fq: u32,
     pin: u32,
     state: DsoAdcState,
     nb_samples: usize,
@@ -184,6 +210,11 @@ pub struct RsDsoAdc {
 impl RsDsoAdc {
     pub fn new(instance: u32, timer_idx: u32, timer_channel: u32) -> Self {
         enable(Peripheral::Adc0);
+        unsafe {
+            ln_disable_interrupt(&LN_IRQ_ADC0_1_NUM);
+            ln_set_interrupt_handler(&LN_IRQ_ADC0_1_NUM, Some(adc01_watchdog_irq));
+            ln_irq_set_priority(&LN_IRQ_ADC0_1_NUM, ADC_WATCHDOG_IRQ_PRIO);
+        }
 
         let regs = adc_regs_mut(instance);
         Self::calibrate_hardware(regs);
@@ -198,6 +229,7 @@ impl RsDsoAdc {
             timer_idx,
             timer_channel,
             fq: 0,
+            sample_fq: 0,
             pin: 0,
             state: DsoAdcState::Idle,
             nb_samples: 0,
@@ -372,6 +404,7 @@ impl RsDsoAdc {
             0
         };
         let timer_fq = sampling_fq << ovs_shift;
+        self.sample_fq = sampling_fq;
         self.fq = timer_fq;
 
         self.stop_adc_timer();
@@ -465,10 +498,30 @@ impl RsDsoAdc {
         }
     }
 
+    #[inline]
+    fn disable_watchdog_irq(&self) {
+        let regs = adc_regs_mut(self.instance);
+        let ctl0 = read_reg(&regs.ctl0) & !ADC_CTL0_WDEIE;
+        write_reg(&mut regs.ctl0, ctl0);
+        write_reg(&mut regs.stat, !ADC_STAT_WDE);
+        unsafe { ln_disable_interrupt(&LN_IRQ_ADC0_1_NUM) };
+    }
+
+    #[inline]
+    fn current_dma_index(&self) -> usize {
+        let n = self.nb_samples;
+        if n == 0 {
+            return 0;
+        }
+        let rem = (self.dma.remaining_transfers() as usize).min(n);
+        if rem == n { 0 } else { n - rem }
+    }
+
     pub fn start_dma_slice(&mut self, output: &mut [u16]) -> bool {
         if output.is_empty() || self.fq == 0 {
             return false;
         }
+        self.disable_watchdog_irq();
         self.nb_samples = output.len();
         self.buf_addr = output.as_mut_ptr() as usize;
         self.state = DsoAdcState::Idle;
@@ -512,6 +565,7 @@ impl RsDsoAdc {
         if output.len() < 4 || self.fq == 0 {
             return false;
         }
+        self.disable_watchdog_irq();
         self.nb_samples = output.len();
         self.buf_addr = output.as_mut_ptr() as usize;
         self.trigger_location = 0;
@@ -524,14 +578,14 @@ impl RsDsoAdc {
         ctl1 |= ADC_CTL1_ADCON | ADC_CTL1_ETERC;
         write_reg(&mut regs.ctl1, ctl1);
 
+        // Keep WDEIE masked during the 128-sample PreFill phase so pre-trigger history fills first.
         let mut ctl0 = read_reg(&regs.ctl0);
         ctl0 &= !(ADC_CTL0_WDEIE | ADC_CTL0_WDCHSEL_MASK);
         ctl0 |= ADC_CTL0_WDSC | ADC_CTL0_RWDEN | (ch & ADC_CTL0_WDCHSEL_MASK);
         write_reg(&mut regs.ctl0, ctl0);
 
-        let (_, wd_min, wd_max) = self.query_watchdog(DsoAdcState::Arming);
-        write_reg(&mut regs.wdht, wd_max as u32);
-        write_reg(&mut regs.wdlt, wd_min as u32);
+        write_reg(&mut regs.wdlt, 0);
+        write_reg(&mut regs.wdht, ADC_RDATA_DATA_MASK);
 
         write_reg(&mut regs.rsq0, 0);
         write_reg(&mut regs.rsq2, ch);
@@ -539,13 +593,15 @@ impl RsDsoAdc {
         let _ = read_reg(&regs.rdata);
         write_reg(&mut regs.stat, 0);
 
-        let self_ptr = core::ptr::from_mut(self).cast::<c_void>();
+        let self_ptr = core::ptr::from_mut(self);
+        ACTIVE_ADC_PTR.store(self_ptr, Ordering::Release);
+        let cookie = self_ptr.cast::<c_void>();
         if let Some(dt) = self.delay_timer.as_mut() {
-            dt.set_interrupt(Some(delay_timer_cb), self_ptr);
+            dt.set_interrupt(Some(delay_timer_cb), cookie);
         }
 
         let rdata_addr = core::ptr::from_ref(&regs.rdata) as u32;
-        self.dma.attach_callback(dma_trigger_done_cb, self_ptr);
+        self.dma.attach_callback(dma_prefill_done_cb, cookie);
         self.dma.begin_circular_rx_transfer(
             rdata_addr,
             output.as_mut_ptr() as u32,
@@ -554,13 +610,14 @@ impl RsDsoAdc {
             true,
         );
 
-        self.state = DsoAdcState::Warmup;
+        self.state = DsoAdcState::PreFill;
         write_reg(&mut regs.ctl1, ctl1 | ADC_CTL1_DMA);
         self.start_adc_timer();
         true
     }
 
     pub fn stop_capture(&mut self) {
+        self.disable_watchdog_irq();
         if let Some(dt) = self.delay_timer.as_mut() {
             dt.disable_interrupt();
         }
@@ -580,9 +637,29 @@ impl RsDsoAdc {
         }
     }
 
-    fn query_watchdog(&self, state: DsoAdcState) -> (DsoAdcState, u16, u16) {
+    fn query_init_watchdog(&self, last_sample: u16) -> (DsoAdcState, u16, u16) {
         if let Some(cbs) = self.rust_cbs {
-            (cbs.get_watchdog)(state)
+            (cbs.init_watchdog)(last_sample)
+        } else if let Some(c_cbs) = self.c_cbs
+            && let Some(get_wd) = c_cbs.get_watchdog
+        {
+            let mut mn = 0i32;
+            let mut mx = 0i32;
+            let next = unsafe { get_wd(DsoAdcState::PreFill, &mut mn, &mut mx) };
+            (next, mn.clamp(0, 4095) as u16, mx.clamp(0, 4095) as u16)
+        } else {
+            (DsoAdcState::ArmedRising, 0, 4094)
+        }
+    }
+
+    fn query_arm_watchdog(
+        &self,
+        state: DsoAdcState,
+        prev_sample: u16,
+        last_sample: u16,
+    ) -> (DsoAdcState, u16, u16) {
+        if let Some(cbs) = self.rust_cbs {
+            (cbs.arm_watchdog)(state, prev_sample, last_sample)
         } else if let Some(c_cbs) = self.c_cbs
             && let Some(get_wd) = c_cbs.get_watchdog
         {
@@ -591,65 +668,16 @@ impl RsDsoAdc {
             let next = unsafe { get_wd(state, &mut mn, &mut mx) };
             (next, mn.clamp(0, 4095) as u16, mx.clamp(0, 4095) as u16)
         } else {
-            (DsoAdcState::Armed, 0, 4095)
+            (DsoAdcState::ArmedRising, 0, 4094)
         }
     }
 
-    fn run_lookup(&self, state: DsoAdcState, slice: &[u16]) -> Option<usize> {
+    fn query_refine_trigger(&self, state: DsoAdcState, ring: &[u16], cur_idx: usize) -> usize {
         if let Some(cbs) = self.rust_cbs {
-            (cbs.lookup)(state, slice)
-        } else if let Some(c_cbs) = self.c_cbs
-            && let Some(lookup) = c_cbs.lookup
-        {
-            let mut idx = 0i32;
-            let ok = unsafe {
-                lookup(
-                    state,
-                    slice.as_ptr().cast_mut(),
-                    slice.len() as i32,
-                    &mut idx,
-                )
-            };
-            if ok && idx >= 0 {
-                Some(idx as usize)
-            } else {
-                None
-            }
+            (cbs.refine_trigger)(state, ring, cur_idx)
         } else {
-            None
-        }
-    }
-
-    fn compute_delay_us(&self, current_sample: usize) -> u32 {
-        if let Some(cbs) = self.rust_cbs {
-            (cbs.get_delay_us)(current_sample, self.trigger_location, self.nb_samples)
-        } else if let Some(c_cbs) = self.c_cbs
-            && let Some(get_delay) = c_cbs.get_delay_us
-        {
-            let d = unsafe {
-                get_delay(
-                    current_sample as i32,
-                    self.trigger_location as i32,
-                    self.nb_samples as i32,
-                )
-            };
-            d.max(1) as u32
-        } else {
-            20
-        }
-    }
-
-    fn arm_post_trigger_delay(&mut self) {
-        self.state = DsoAdcState::Triggered;
-        // Mask DMA interrupts while allowing circular DMA to keep capturing post-trigger samples.
-        self.dma.detach_callback();
-        let remaining = (self.dma.remaining_transfers() as usize).min(self.nb_samples);
-        let current_sample = self.nb_samples - remaining;
-        let delay_us = self.compute_delay_us(current_sample).max(1);
-        if let Some(dt) = self.delay_timer.as_mut() {
-            dt.arm(delay_us);
-        } else {
-            self.finish_triggered_capture();
+            let n = ring.len().max(1);
+            (cur_idx + n - 1) % n
         }
     }
 
@@ -659,47 +687,94 @@ impl RsDsoAdc {
         self.notify_done(true, trig_loc);
     }
 
-    fn on_dma_half_or_full(&mut self, half: bool) {
-        let half_len = self.nb_samples / 2;
-        if half_len == 0 || self.buf_addr == 0 {
+    /// Called once when DMA reaches `N / 2` (`128` samples), ensuring `>= 120` valid pre-trigger
+    /// samples are present in the circular buffer before enabling the hardware Analog Watchdog IRQ.
+    fn on_dma_prefill_done(&mut self, _half: bool) {
+        if self.state != DsoAdcState::PreFill {
             return;
         }
-        let begin_index = if half { 0 } else { half_len };
-        let full_buf =
-            unsafe { core::slice::from_raw_parts(self.buf_addr as *const u16, self.nb_samples) };
-        let block = &full_buf[begin_index..(begin_index + half_len)];
+        // Detach DMA interrupts while letting circular DMA keep streaming into the ring buffer.
+        self.dma.detach_callback();
+
+        let n = self.nb_samples;
+        if n == 0 || self.buf_addr == 0 {
+            return;
+        }
+        let cur = self.current_dma_index();
+        let ring = unsafe { core::slice::from_raw_parts(self.buf_addr as *const u16, n) };
+        let last_sample = ring[(cur + n - 1) % n];
+
+        let (next_state, wd_low, wd_high) = self.query_init_watchdog(last_sample);
         let regs = adc_regs_mut(self.instance);
+        write_reg(&mut regs.wdlt, wd_low as u32);
+        write_reg(&mut regs.wdht, wd_high as u32);
+        self.state = next_state;
+
+        write_reg(&mut regs.stat, !ADC_STAT_WDE);
+        let ctl0 = read_reg(&regs.ctl0) | ADC_CTL0_WDEIE;
+        write_reg(&mut regs.ctl0, ctl0);
+        unsafe { ln_enable_interrupt(&LN_IRQ_ADC0_1_NUM) };
+    }
+
+    fn on_watchdog_irq(&mut self) {
+        let regs = adc_regs_mut(self.instance);
+        if (read_reg(&regs.stat) & ADC_STAT_WDE) == 0 {
+            return;
+        }
+        let n = self.nb_samples;
+        if n == 0 || self.buf_addr == 0 {
+            self.disable_watchdog_irq();
+            return;
+        }
+
+        let cur = self.current_dma_index();
+        let ring = unsafe { core::slice::from_raw_parts(self.buf_addr as *const u16, n) };
 
         match self.state {
-            DsoAdcState::Warmup => {
-                self.state = DsoAdcState::Arming;
+            DsoAdcState::ArmingRising | DsoAdcState::ArmingFalling | DsoAdcState::ArmingBoth => {
+                let last_sample = ring[(cur + n - 1) % n];
+                let prev_sample = ring[(cur + n - 2) % n];
+                let (armed_state, wd_low, wd_high) =
+                    self.query_arm_watchdog(self.state, prev_sample, last_sample);
+                write_reg(&mut regs.wdlt, wd_low as u32);
+                write_reg(&mut regs.wdht, wd_high as u32);
+                self.state = armed_state;
                 write_reg(&mut regs.stat, !ADC_STAT_WDE);
             }
-            DsoAdcState::Arming => {
-                write_reg(&mut regs.stat, !ADC_STAT_WDE);
-                let Some(arm_idx) = self.run_lookup(DsoAdcState::Arming, block) else {
+            DsoAdcState::ArmedRising | DsoAdcState::ArmedFalling => {
+                self.disable_watchdog_irq();
+                let trig_loc = self.query_refine_trigger(self.state, ring, cur);
+                self.trigger_location = trig_loc;
+
+                let consumed = (cur + n - (trig_loc % n)) % n;
+                let rem_samples = POST_TRIGGER_TARGET_SAMPLES.saturating_sub(consumed);
+                if rem_samples == 0 {
+                    self.finish_triggered_capture();
                     return;
-                };
-                self.state = DsoAdcState::Armed;
-                let rem = &block[arm_idx..];
-                if let Some(trig_rel) = self.run_lookup(DsoAdcState::Armed, rem) {
-                    self.trigger_location = begin_index + arm_idx + trig_rel;
-                    self.arm_post_trigger_delay();
+                }
+
+                let sample_fq = self.sample_fq.max(1) as u64;
+                let delay_us = ((rem_samples as u64 * US_PER_SEC_U64 + sample_fq - 1) / sample_fq)
+                    .max(1) as u32;
+                self.state = DsoAdcState::Triggered;
+                if let Some(dt) = self.delay_timer.as_mut() {
+                    dt.arm(delay_us);
+                } else {
+                    self.finish_triggered_capture();
                 }
             }
-            DsoAdcState::Armed => {
-                let stat = read_reg(&regs.stat);
-                if (stat & ADC_STAT_WDE) == 0 {
-                    return;
-                }
-                write_reg(&mut regs.stat, !ADC_STAT_WDE);
-                if let Some(trig_rel) = self.run_lookup(DsoAdcState::Armed, block) {
-                    self.trigger_location = begin_index + trig_rel;
-                    self.arm_post_trigger_delay();
-                }
+            DsoAdcState::Idle | DsoAdcState::PreFill | DsoAdcState::Triggered => {
+                self.disable_watchdog_irq();
             }
-            DsoAdcState::Idle | DsoAdcState::Arming2 | DsoAdcState::Triggered => {}
         }
+    }
+}
+
+unsafe extern "C" fn adc01_watchdog_irq() {
+    let ptr = ACTIVE_ADC_PTR.load(Ordering::Acquire);
+    if !ptr.is_null() {
+        let adc = unsafe { &mut *ptr };
+        adc.on_watchdog_irq();
     }
 }
 
@@ -715,9 +790,9 @@ unsafe extern "C" fn dma_done_cb(half: bool, cookie: *mut c_void) {
     adc.notify_done(half, 0);
 }
 
-unsafe extern "C" fn dma_trigger_done_cb(half: bool, cookie: *mut c_void) {
+unsafe extern "C" fn dma_prefill_done_cb(half: bool, cookie: *mut c_void) {
     if let Some(adc) = unsafe { cookie_as_adc_mut(cookie) } {
-        adc.on_dma_half_or_full(half);
+        adc.on_dma_prefill_done(half);
     }
 }
 

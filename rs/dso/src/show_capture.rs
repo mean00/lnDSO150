@@ -67,6 +67,9 @@ impl ShowCapture {
     }
 
     pub fn show_capture() {
+        // 1. Kick off next capture into the alternate ping-pong ADC buffer immediately
+        DsoCaptureState::capture_processed();
+
         let mut now = time_ms();
         let last = LAST_REFRESH_MS.load(Ordering::Relaxed);
         if now < last {
@@ -75,7 +78,7 @@ impl ShowCapture {
         let is_single = DsoCaptureState::get_arming_mode() == ArmingMode::Single;
         let refresh_readouts = is_single || now > last.saturating_add(100);
 
-        // 1. Snapshot raw ADC data & frequency in RAM (~25 us total) before restarting DMA
+        // 2. Unwrap ready ping-pong ADC buffer & compute frequency in // with active DMA
         let fq_opt = if refresh_readouts {
             LAST_REFRESH_MS.store(now, Ordering::Relaxed);
             Some(DSOCapture::compute_frequency())
@@ -86,9 +89,6 @@ impl ShowCapture {
         let mut v_min: f32 = 500.0;
         let mut v_max: f32 = -500.0;
         let nb = DSOCapture::get_data(&mut v_min, &mut v_max);
-
-        // 2. Restart ADC DMA immediately so all LCD rendering below runs in // with capture
-        DsoCaptureState::capture_processed();
 
         // 3. Render waveform & throttled readouts in parallel with next DMA capture
         let display_gain = DSOCapture::get_volt_to_pix();
