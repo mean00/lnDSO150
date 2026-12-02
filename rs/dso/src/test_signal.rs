@@ -43,6 +43,7 @@ impl TestSignal {
 
     pub fn set_amplitude(pin_amp_num: u32, large: bool) -> bool {
         TEST_LARGE.store(large, Ordering::Relaxed);
+        #[cfg(not(feature = "fnirsi_button"))]
         if let Some(mut pin) = Pin::from_number(pin_amp_num) {
             if large {
                 let _ = Gpio::set_mode(&mut pin, PinMode::Input);
@@ -51,6 +52,8 @@ impl TestSignal {
                 let _ = Gpio::write(&mut pin, false);
             }
         }
+        #[cfg(feature = "fnirsi_button")]
+        let _ = pin_amp_num;
         true
     }
 

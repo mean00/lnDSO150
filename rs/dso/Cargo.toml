@@ -6,10 +6,12 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["show_fps"]
+default = ["show_fps", "font_compression"]
 std = []
 usb = []
-font_2bpp = []
+font_2bpp = ["ili9341/font_2bpp"]
+font_compression = ["ili9341/hs"]
+fnirsi_button = []
 rotary_full_step = []
 show_fps = []
 
@@ -20,7 +22,7 @@ rust_esprit = { workspace = true, features = ["fake_std","fake_std"] }
 rs_rtos = { path = "../../esprit/rust/rs_rtos", features = ["fake_std"] }
 ufmt = { workspace = true }
 heapless = { workspace = true }
-ili9341 = { path = "../../externals/simplerILI9341/rust/ili9341", features = ["hs"] }
+ili9341 = { path = "../../externals/simplerILI9341/rust/ili9341" }
 simpler_gfx = { git = "https://github.com/mean00/simpler_gfx.git" }
 rs_adc_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_adc_bluepill" }
 rs_dma_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_dma_bluepill" }

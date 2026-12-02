@@ -17,6 +17,7 @@
 use core::ffi::c_void;
 use core::ptr::write_volatile;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, Ordering};
+#[cfg(not(feature = "fnirsi_button"))]
 use rs_adc_bluepill::SimpleAdc;
 use rs_gpio_bluepill::{Mode, Pin};
 use rs_rtos::TaskStorage;
@@ -78,9 +79,21 @@ pub const fn dso_event_q(button: DsoButton, event: i32) -> i32 {
     (button as i32) + (event << 16)
 }
 
-#[cfg(target_arch = "riscv32")]
+const DSO_CONTROL_BUTTON_PORT_A: u8 = 32;
+
+#[cfg(feature = "fnirsi_button")]
+pub const BUTTON_MAPPING: [u8; 7] = [
+    0,
+    1,
+    3,
+    4,
+    5,
+    DSO_CONTROL_BUTTON_PORT_A + 12, // PA12 = Trigger
+    DSO_CONTROL_BUTTON_PORT_A + 11, // PA11 = OK
+];
+#[cfg(all(not(feature = "fnirsi_button"), target_arch = "riscv32"))]
 pub const BUTTON_MAPPING: [u8; 7] = [0, 1, 8, 4, 5, 6, 7];
-#[cfg(not(target_arch = "riscv32"))]
+#[cfg(all(not(feature = "fnirsi_button"), not(target_arch = "riscv32")))]
 pub const BUTTON_MAPPING: [u8; 7] = [0, 1, 3, 4, 5, 6, 7];
 
 #[repr(u8)]
@@ -297,6 +310,7 @@ impl SingleButton {
 
 static BUTTONS: rs_rtos::sync_cell::SyncCell<[SingleButton; NB_BUTTONS]> =
     rs_rtos::sync_cell::SyncCell::new([const { SingleButton::new() }; NB_BUTTONS]);
+#[cfg(not(feature = "fnirsi_button"))]
 static COUPLING_ADC: rust_esprit::LateSingleton<SimpleAdc> = rust_esprit::LateSingleton::empty();
 
 static ROTARY_STATE: AtomicU8 = AtomicU8::new(R_START);
@@ -310,7 +324,11 @@ static CONTROL_TASK: TaskStorage<512> = TaskStorage::new();
 
 #[inline(always)]
 fn button_pin(shift: u8) -> Pin {
-    Pin::from(16u32 + shift as u32) // PB0 = 16
+    if (shift & DSO_CONTROL_BUTTON_PORT_A) != 0 {
+        Pin::from((shift & (DSO_CONTROL_BUTTON_PORT_A - 1)) as u32) // PA0 = 0
+    } else {
+        Pin::from(16u32 + shift as u32) // PB0 = 16
+    }
 }
 
 fn prepare_rotary_pin(pin: Pin) {
@@ -345,7 +363,20 @@ unsafe extern "C" fn rotary_exti_cb(_pin: Pin, _cookie: *mut c_void) {
     }
 }
 
-fn read_coupling_adc() -> DsoCoupling {
+#[cfg(feature = "fnirsi_button")]
+fn read_coupling() -> DsoCoupling {
+    let val = i32::from(rs_gpio_bluepill::read(Pin::PA5))
+        + i32::from(rs_gpio_bluepill::read(Pin::PB12)) * 2;
+    RAW_COUPLING.store(val, Ordering::Relaxed);
+    match val {
+        2 => DsoCoupling::Dc,
+        1 => DsoCoupling::Ac,
+        _ => DsoCoupling::Gnd,
+    }
+}
+
+#[cfg(not(feature = "fnirsi_button"))]
+fn read_coupling() -> DsoCoupling {
     let raw = COUPLING_ADC.try_with(|adc| adc.read_raw()).unwrap_or(2048);
     RAW_COUPLING.store(raw, Ordering::Relaxed);
     DsoControl::coupling_from_raw(raw)
@@ -377,8 +408,8 @@ extern "C" fn control_task_entry(_param: *mut c_void) {
     loop {
         delay_ms(TICK_MS);
 
-        // 1. Poll coupling switch on PA5 (ADC1)
-        let new_coupling = read_coupling_adc();
+        // 1. Poll coupling switch
+        let new_coupling = read_coupling();
         let prev_coupling = DsoCoupling::from_i32(COUPLING_STATE.load(Ordering::Relaxed));
         if new_coupling != prev_coupling {
             COUPLING_STATE.store(new_coupling as i32, Ordering::Release);
@@ -395,8 +426,12 @@ extern "C" fn control_task_entry(_param: *mut c_void) {
                 if button.hold_off() {
                     continue;
                 }
-                let mask = 1u32 << BUTTON_MAPPING[i];
-                let pressed = (val & mask) != 0;
+                let shift = BUTTON_MAPPING[i];
+                let pressed = if (shift & DSO_CONTROL_BUTTON_PORT_A) != 0 {
+                    !rs_gpio_bluepill::read(button_pin(shift))
+                } else {
+                    (val & (1u32 << shift)) != 0
+                };
                 let old_count = button.pin_counter;
                 button.integrate(pressed);
                 changed += button.run_machine(old_count);
@@ -453,11 +488,19 @@ impl DsoControl {
         PortArbiter::set_direction(1, old_dir1);
         PortArbiter::set_value(old_val);
 
-        // 4. Coupling sense on PA5 via ADC1 (long sample time for divider impedance)
-        let adc = SimpleAdc::new(1, Pin::PA5 as u32);
-        adc.set_smpt(7);
-        COUPLING_ADC.init(adc);
-        let initial_coupling = read_coupling_adc();
+        // 4. Coupling sense
+        #[cfg(feature = "fnirsi_button")]
+        {
+            rs_gpio_bluepill::set_mode(Pin::PA5, Mode::InputPullup, 0);
+            rs_gpio_bluepill::set_mode(Pin::PB12, Mode::InputPullup, 0);
+        }
+        #[cfg(not(feature = "fnirsi_button"))]
+        {
+            let adc = SimpleAdc::new(1, Pin::PA5 as u32);
+            adc.set_smpt(7);
+            COUPLING_ADC.init(adc);
+        }
+        let initial_coupling = read_coupling();
         COUPLING_STATE.store(initial_coupling as i32, Ordering::Release);
     }
 

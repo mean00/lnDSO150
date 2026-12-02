@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = ["font_2bpp", "hosted", "show_fps"]
-font_2bpp = []
+font_2bpp = ["ili9341/font_2bpp"]
 hosted = []
 show_fps = []
 

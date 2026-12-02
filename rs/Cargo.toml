@@ -13,7 +13,9 @@ heapless = { version = "0.7.17", features = ["ufmt-impl"] }
 
 [profile.dev]
 debug = true
-opt-level       ="s" 
+opt-level       ="s"
+debug-assertions = false
+overflow-checks = false
 panic = "abort"
 #lto = false  # no lto
 #lto = "thin" # average
@@ -24,10 +26,12 @@ codegen-units = 1
 [profile.release]
 debug = true
 opt-level       = "s"
+debug-assertions = false
+overflow-checks = false
 panic = "abort"
 codegen-units = 1
 #lto = false  # no lto
-lto = "thin" # average
-#lto = "fat"  # strong lto
+#lto = "thin" # average
+lto = "fat"  # strong lto
 
 
