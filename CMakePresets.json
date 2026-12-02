@@ -36,7 +36,9 @@
         "USE_FNIRSI_BUTTON": "True",
         "USE_USB": "False",
         "LN_ENABLE_USBD": "False",
-        "USE_SMALLFOOTPRINT": "True"
+        "USE_SMALLFOOTPRINT": "True",
+        "SIMPLER_ILI9341_2BPP_SUPPORT": "False",
+        "SIMPLER_ILI9341_FONT_COMPRESSION": "False"
       }
     }
   ]
