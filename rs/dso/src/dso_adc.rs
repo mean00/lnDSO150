@@ -62,7 +62,7 @@ const LN_IRQ_ADC0_1_NUM: i32 = 18;
 const ADC_WATCHDOG_IRQ_PRIO: i32 = 3;
 /// Post-trigger samples to capture (`120` displayed samples + `1` sample completion cushion).
 const POST_TRIGGER_TARGET_SAMPLES: usize = 121;
-const US_PER_SEC_U64: u64 = 1_000_000;
+const US_PER_SEC_U32: u32 = 1_000_000;
 
 static ACTIVE_ADC_PTR: AtomicPtr<RsDsoAdc> = AtomicPtr::new(null_mut());
 
@@ -753,9 +753,10 @@ impl RsDsoAdc {
                     return;
                 }
 
-                let sample_fq = self.sample_fq.max(1) as u64;
-                let delay_us = ((rem_samples as u64 * US_PER_SEC_U64 + sample_fq - 1) / sample_fq)
-                    .max(1) as u32;
+                let sample_fq = self.sample_fq.max(1);
+                let delay_us = ((rem_samples as u32) * US_PER_SEC_U32)
+                    .div_ceil(sample_fq)
+                    .max(1);
                 self.state = DsoAdcState::Triggered;
                 if let Some(dt) = self.delay_timer.as_mut() {
                     dt.arm(delay_us);

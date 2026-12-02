@@ -1,11 +1,10 @@
 //! Rust implementation of `dso_calibrate.cpp` (`DsoCalibrate`).
 
-use core::fmt::Write;
-use heapless::String;
 use rust_esprit::delay_ms;
 
 use crate::dso_capture::{DSOCapture, NB_GAIN_RANGES};
 use crate::dso_control::{DsoButton, DsoControl, DsoCoupling, EVENT_SHORT_PRESS, dso_event_q};
+use crate::dso_display::fmt_float_02_2;
 use crate::dso_display_const::{
     BG_MAIN, BG_PANEL, STATUS_GREEN, STATUS_RED, TEXT_MUTED, TEXT_PRIMARY,
 };
@@ -181,18 +180,23 @@ fn save_calibration_data() -> bool {
     nvm_write_u16_slice(NVM_CALIBRATION_DC, &data)
 }
 
-fn format_02_2f(val: f32) -> String<16> {
-    let mut out: String<16> = String::new();
-    let negative = val < 0.0;
-    let abs_hundredths = ((if negative { -val } else { val }) * 100.0 + 0.5) as u32;
-    let whole = abs_hundredths / 100;
-    let frac = abs_hundredths % 100;
-    if negative {
-        let _ = write!(out, "-{:02}.{:02}", whole, frac);
-    } else {
-        let _ = write!(out, "{:02}.{:02}", whole, frac);
+fn fmt_u32_4digits<'a>(mut val: u32, pad: u8, suffix: &[u8], buf: &'a mut [u8; 12]) -> &'a str {
+    for i in (0..4).rev() {
+        if val > 0 || i == 3 {
+            buf[i] = b'0' + (val % 10) as u8;
+            val /= 10;
+        } else {
+            buf[i] = pad;
+        }
     }
-    out
+    let mut len = 4;
+    for &b in suffix {
+        if len < buf.len() {
+            buf[len] = b;
+            len += 1;
+        }
+    }
+    core::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
 pub struct DsoCalibrate;
@@ -317,17 +321,18 @@ impl DsoCalibrate {
         let ok_evt = dso_event_q(DsoButton::Ok, EVENT_SHORT_PRESS);
         let volt_evt = dso_event_q(DsoButton::Voltage, EVENT_SHORT_PRESS);
 
+        let mut fbuf = [0u8; 24];
         let vref_mul = loop {
             let raw = average_adc_read() - offset;
             let v = (raw as f32) * mu;
-            let text = format_02_2f(v);
+            let text = fmt_float_02_2(v, 2, "", &mut fbuf);
             let valid = (FIVE_V_MIN_VALID..=FIVE_V_MAX_VALID).contains(&v);
             let (fg, bg) = if valid {
                 (BG_MAIN, STATUS_GREEN)
             } else {
                 (TEXT_PRIMARY, STATUS_RED)
             };
-            MenuEngine::print_card_line_centered(CARD_LINE3_Y, text.as_str(), fg, bg, true);
+            MenuEngine::print_card_line_centered(CARD_LINE3_Y, text, fg, bg, true);
 
             let evt = DsoControl::get_q_button_event();
             if evt == ok_evt && valid {
@@ -361,23 +366,20 @@ impl DsoCalibrate {
         MenuEngine::print_footer_markup("No exit");
 
         let mut step: usize = 0;
-        let mut val: String<16> = String::new();
+        let mut buf = [0u8; 12];
         loop {
             let (raw, vcc_mv) = DSOCapture::read_vref_and_vcc_mv();
-            let volt = vcc_mv / MV_TO_V_DIVISOR;
-            let volt_adj = volt * DSOCapture::get_vref_adc_mul();
+            let mv = vcc_mv.max(0.0) as u32;
+            let mv_adj = (vcc_mv * DSOCapture::get_vref_adc_mul()).max(0.0) as u32;
 
-            val.clear();
-            let _ = write!(val, "{:04}", raw);
-            MenuEngine::print_card_kv(0, 4, "RAW", val.as_str());
+            let s_raw = fmt_u32_4digits(raw, b'0', b"", &mut buf);
+            MenuEngine::print_card_kv(0, 4, "RAW", s_raw);
 
-            val.clear();
-            let _ = write!(val, "{:4} mV", (MV_TO_V_DIVISOR * volt) as i32);
-            MenuEngine::print_card_kv(1, 4, "VOLT", val.as_str());
+            let s_volt = fmt_u32_4digits(mv, b' ', b" mV", &mut buf);
+            MenuEngine::print_card_kv(1, 4, "VOLT", s_volt);
 
-            val.clear();
-            let _ = write!(val, "{:4} mV", (MV_TO_V_DIVISOR * volt_adj) as i32);
-            MenuEngine::print_card_kv(2, 4, "ADJ", val.as_str());
+            let s_adj = fmt_u32_4digits(mv_adj, b' ', b" mV", &mut buf);
+            MenuEngine::print_card_kv(2, 4, "ADJ", s_adj);
 
             MenuEngine::print_card_kv(3, 4, "Status", SPINNER_STEPS[step & 3]);
             step = step.wrapping_add(1);

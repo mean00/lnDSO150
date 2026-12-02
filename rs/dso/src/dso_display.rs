@@ -727,7 +727,7 @@ fn fmt_signed_3digits(mut val: i32, suffix: u8, buf: &mut [u8; 24]) -> &str {
     core::str::from_utf8(&buf[..idx]).unwrap_or("")
 }
 
-fn fmt_float_02_2<'a>(
+pub(crate) fn fmt_float_02_2<'a>(
     mut value: f32,
     post_digit: usize,
     suffix: &str,

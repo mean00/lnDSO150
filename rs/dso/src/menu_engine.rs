@@ -8,7 +8,7 @@ use crate::dso_tft::with_tft;
 pub struct MenuEngine;
 
 fn rendered_width(tft: &mut Ili9341<'_>, text: &str) -> usize {
-    let chars = text.chars().count();
+    let chars = text.len();
     if chars == 0 {
         return 0;
     }
@@ -17,9 +17,14 @@ fn rendered_width(tft: &mut Ili9341<'_>, text: &str) -> usize {
 
 /// Returns the longest UTF-8 prefix of `text` whose rendered pixel width is `<= max_width`.
 fn fit_prefix<'a>(tft: &mut Ili9341<'_>, text: &'a str, max_width: usize) -> &'a str {
+    if rendered_width(tft, text) <= max_width {
+        return text;
+    }
     let mut best_end = 0;
-    for (idx, ch) in text.char_indices() {
-        let end = idx + ch.len_utf8();
+    for end in 1..=text.len() {
+        if !text.is_char_boundary(end) {
+            continue;
+        }
         if rendered_width(tft, &text[..end]) <= max_width {
             best_end = end;
         } else {
@@ -52,26 +57,44 @@ fn print_right_clamped(
     start_x
 }
 
-fn markup_rendered_width(tft: &mut Ili9341<'_>, text: &str) -> usize {
+#[inline]
+fn find_at_byte(text: &str) -> Option<usize> {
+    text.as_bytes().iter().position(|&b| b == b'@')
+}
+
+pub(crate) fn markup_rendered_width(tft: &mut Ili9341<'_>, mut text: &str) -> usize {
     let mut width = 0usize;
     let mut chars = 0usize;
-    for seg in text.split('@') {
-        if !seg.is_empty() {
+    while let Some(pos) = find_at_byte(text) {
+        if pos > 0 {
+            let seg = &text[..pos];
             width += tft.string_length(seg);
-            chars += seg.chars().count();
+            chars += seg.len();
         }
+        text = &text[pos + 1..];
+    }
+    if !text.is_empty() {
+        width += tft.string_length(text);
+        chars += text.len();
     }
     width + chars.saturating_sub(1)
 }
 
-fn print_markup_at(tft: &mut Ili9341<'_>, mut x: usize, y: usize, mut text: &str, fg: u16, bg: u16) {
+pub(crate) fn print_markup_at(
+    tft: &mut Ili9341<'_>,
+    mut x: usize,
+    y: usize,
+    mut text: &str,
+    fg: u16,
+    bg: u16,
+) {
     let mut inverted = false;
     tft.set_text_color(fg, bg);
-    while let Some(pos) = text.find('@') {
+    while let Some(pos) = find_at_byte(text) {
         if pos > 0 {
             let seg = &text[..pos];
             tft.print(x, y, seg);
-            x += tft.string_length(seg) + seg.chars().count();
+            x += tft.string_length(seg) + seg.len();
         }
         text = &text[pos + 1..];
         inverted = !inverted;
