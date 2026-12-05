@@ -199,7 +199,7 @@ flowchart TD
     UI --> Disp
     HAL <-->|"ADC · gain · coupling"| Target
 
-    class Loop,UI,Disp,ADC,Trig,Freq rust
+    class Loop,UI,Disp,ADC,Trig,Freq
     class HAL
     class Target hw
     class App,Capture,Core grp
