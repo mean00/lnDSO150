@@ -186,7 +186,6 @@ flowchart TD
 
     subgraph Core ["Runtime & HAL (esprit, FreeRTOS)"]
         HAL["GPIO · ADC · Timers · DMA"]
-        USB["USB CDC + DFU (TinyUSB)"]
     end
 
     Target[["DSO 150 / DSO Shell analog front-end"]]
@@ -198,11 +197,10 @@ flowchart TD
     Capture --> HAL
     Disp --> HAL
     UI --> Disp
-    USB <--> Loop
     HAL <-->|"ADC · gain · coupling"| Target
 
     class Loop,UI,Disp,ADC,Trig,Freq rust
-    class HAL,USB cpp
+    class HAL
     class Target hw
     class App,Capture,Core grp
 ```
