@@ -2,7 +2,6 @@
   <img alt="lnDSO150 — DSO 150 / DSO Shell firmware" src="assets/web/front.jpg" width="100%">
 </picture>
 
-
 <h1 align="center">🔬 lnDSO150 — Modern Firmware for the DSO 150 / DSO Shell</h1>
 
 <p align="center">
@@ -18,18 +17,18 @@
 
 ## ✨ Features
 
-| Category | Details |
-|----------|---------|
-| **🖥️ Display** | 2.4" 8-bit parallel panel, **ST7789 + ILI9341 auto-detected** |
-| **⚡ Fast Core** | Optimized for **GD32F303** (`M4 @ 96 MHz`) — roughly **2× faster** than an STM32F103 |
-| **🔌 USB** | USB **CDC** control interface + **DFU** firmware updates (no programmer needed) |
-| **🎛️ Controls** | Buttons + rotary encoder mod (PB14/PB15), trigger up/down, auto-setup (long press **Volt**) |
-| **📈 Capture** | Multi timebase (10 µs → 50 ms), voltage ranges (5 mV → 5 V), DC/AC/GND coupling, oversampling for clean slow traces |
-| **🎯 Smart Trigger** | Hysteresis-based rising/falling trigger with noise rejection |
-| **🧮 Measurements** | On-screen frequency/min/max, live FPS counter, square-wave test signal |
-| **💾 Persistence** | Settings + calibration stored in NVM (zero/5 V calibration menus, format/wipe) |
-| **🦀 Rust Core** | Display, UI/control, capture state & menu engine ported to **`no_std` Rust** (`rs/dso`) |
-| **🐍 PC Tooling** | Python **USB** client + **PyQt5** GUI to remote-control and grab waveforms/screenshots |
+| Category             | Details                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **🖥️ Display**       | 2.4" 8-bit parallel panel, **ST7789 + ILI9341 auto-detected**                                                       |
+| **⚡ Fast Core**     | Optimized for **GD32F303** (`M4 @ 96 MHz`) — roughly **2× faster** than an STM32F103                                |
+| **🔌 USB**           | USB **CDC** control interface + **DFU** firmware updates (no programmer needed)                                     |
+| **🎛️ Controls**      | Buttons + rotary encoder mod (PB14/PB15), trigger up/down, auto-setup (long press **Volt**)                         |
+| **📈 Capture**       | Multi timebase (10 µs → 50 ms), voltage ranges (5 mV → 5 V), DC/AC/GND coupling, oversampling for clean slow traces |
+| **🎯 Smart Trigger** | Hysteresis-based rising/falling trigger with noise rejection                                                        |
+| **🧮 Measurements**  | On-screen frequency/min/max, live FPS counter, square-wave test signal                                              |
+| **💾 Persistence**   | Settings + calibration stored in NVM (zero/5 V calibration menus, format/wipe)                                      |
+| **🦀 Rust Core**     | Display, UI/control, capture state & menu engine ported to **`no_std` Rust** (`rs/dso`)                             |
+| **🐍 PC Tooling**    | Python **USB** client + **PyQt5** GUI to remote-control and grab waveforms/screenshots                              |
 
 ---
 
@@ -37,21 +36,20 @@
 
 ### Probe Hosts (MCUs that run lnDSO150)
 
-| Platform | Arch | Clock | Status | Notes |
-|----------|------|-------|--------|-------|
-| **STM32F103** | ARM Cortex-M3 | 72 MHz | ✅ Stable | "normal" preset, ≥128 KB flash |
-| **GD32F303** | ARM Cortex-M4 | 96 MHz | ✅ Stable / fastest | `gd32f3` preset |
-| **GD32VF103** | RISC-V | — | ✅ Stable | RISC-V port |
-| **CH32F103** | ARM Cortex-M3 | 72 MHz | ⚠️ Limited | Only 64 KB flash → small-footprint build |
+| Platform      | Arch          | Clock  | Status              | Notes                                    |
+| ------------- | ------------- | ------ | ------------------- | ---------------------------------------- |
+| **STM32F103** | ARM Cortex-M3 | 72 MHz | ✅ Stable           | "normal" preset, ≥128 KB flash           |
+| **GD32F303**  | ARM Cortex-M4 | 96 MHz | ✅ Stable / fastest | `gd32f3` preset                          |
+| **CH32F103**  | ARM Cortex-M3 | 72 MHz | ⚠️ Limited          | Only 64 KB flash → small-footprint build |
 
 > **Display:** both **ST7789** and **ILI9341** panels are supported and auto-detected at boot.
 
 ### Supported Units & Clones
 
-| Unit | Notes |
-|------|-------|
-| **Original DSO 150 / DSO Shell** | With the rotary-encoder mod (recommended) |
-| **FNIRSI clones** | `fnirsi` preset: 64 KB / no-USB, FNIRSI button layout |
+| Unit                             | Notes                                                 |
+| -------------------------------- | ----------------------------------------------------- |
+| **Original DSO 150 / DSO Shell** | With the rotary-encoder mod (recommended)             |
+| **FNIRSI clones**                | `fnirsi` preset: 64 KB / no-USB, FNIRSI button layout |
 
 > [!IMPORTANT]
 > lnDSO150 targets **modified units** where the rotary encoder is re-wired to **PB14/PB15** (see the [wiki](https://github.com/mean00/lnDSO150/wiki)). On an **unmodified** DSO the encoder will not behave correctly unless you build with `-DUSE_VANILLA_HW=ON`.
@@ -64,7 +62,7 @@
 
 Build (see [Building](#-building)) or grab a pre-built image for your board.
 
-*Firmware artifacts* are produced as:
+_Firmware artifacts_ are produced as:
 
 ```
 lnDSO_<MCU>_<hw>_<step>_<speed>M[_USB]_<toolchain>.elf      # ELF (debug / DFU)
@@ -73,9 +71,11 @@ lnDSO_<...>.elf.ck_bin                                      # checksummed image
 ```
 
 > **Flashing via DFU (USB):** put the scope in DFU mode, then use `dfu_update.sh` as a template:
+>
 > ```bash
 > sudo dfu-util -d 1d50:6021 -s <base>:leave -D <image>.elf
 > ```
+>
 > The USB IDs are **`1d50:6021`** (CDC + DFU composite). The `<base>` offset depends on the bootloader: **`0x08002000`** for the 8 KB-bootloader STM32F1 "big" build, or **`0x08000000`** for builds without a bootloader (e.g. GD32F303).
 
 ### 2. Wire up / mod the unit
@@ -115,7 +115,6 @@ devpod/docker **devcontainer** (`.devcontainer/`) for a turnkey toolchain.
 
 - CMake ≥ 3.21
 - **ARM GCC** toolchain (`arm-none-eabi-gcc`) or **LLVM/Clang**
-- **RISC-V** toolchain (for GD32VF103)
 - **Rust** toolchain + [Corrosion](https://github.com/corrosion-rs/corrosion) (for the Rust core, enabled by default)
 - `sccache` (optional, speeds up Rust/C++ rebuilds — see `env.sh`)
 
@@ -135,10 +134,10 @@ cd buildgd32f3 && make -j$(nproc)
 
 ### Presets
 
-| Preset | Target | Description |
-|--------|--------|-------------|
-| `normal` | STM32F103 (M3, 72 MHz) | "Big" flash, USB, full-step rotary |
-| `gd32f3` | GD32F303 (M4, 96 MHz) | USB, half-step rotary, fastest build |
+| Preset   | Target                 | Description                                          |
+| -------- | ---------------------- | ---------------------------------------------------- |
+| `normal` | STM32F103 (M3, 72 MHz) | "Big" flash, USB, full-step rotary                   |
+| `gd32f3` | GD32F303 (M4, 96 MHz)  | USB, half-step rotary, fastest build                 |
 | `fnirsi` | STM32F103 (M3, 72 MHz) | FNIRSI clones, 64 KB **small footprint**, **no USB** |
 
 > Variants add suffixes to the output name, e.g. `mod`/`vanilla`, `fstep`/`hstep`, `small`, `fnirsi`, `USB`, `CLANG`.
@@ -223,14 +222,16 @@ flowchart TD
 ### Front panel
 
 <p align="center">
+  <img src="assets/web/ui.png" alt="DSO 150 ui " width="360">
+</p>
+<p align="center">
   <img src="assets/web/front.jpg" alt="DSO 150 front panel" width="360">
 </p>
 
-### GD32VF103 board & rotary mod
+### Rotary Mod
 
 <p align="center">
   <img src="assets/web/vf103_pcb.jpg" alt="GD32VF103 PCB" width="360">
-  <img src="assets/web/vf103_mod.jpg" alt="GD32VF103 with rotary mod" width="360">
 </p>
 
 ---
@@ -253,4 +254,3 @@ The code written for this project is **MIT** licensed. Some subcomponents carry 
 - `qfp` (quinapalus) — **GPL v2**
 - `rvfp` (RVfplib) — **GPL v3**
 - `esprit` / lnArduino and other vendored libraries — see their own license files
-
