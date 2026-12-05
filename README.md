@@ -199,11 +199,13 @@ flowchart TD
     UI --> Disp
     HAL <-->|"ADC · gain · coupling"| Target
 
-    class Loop,UI,Disp,ADC,Trig,Freq
-    class HAL
+    class Loop,UI,Disp,ADC,Trig,Freq rust
+    class HAL cpp
     class Target hw
     class App,Capture,Core grp
 ```
+
+**Legend:** blue = ported to `no_std` Rust (`rs/dso`), light blue = C/C++ (`src/`, `capture/`, esprit HAL), grey = analog front-end hardware.
 
 ### Key points
 
