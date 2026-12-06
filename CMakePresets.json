@@ -32,7 +32,7 @@
       "name": "fnirsi",
       "hidden": false,
       "cacheVariables": {
-        "USE_ROTARY_FULL_STEP": "True",
+        "USE_ROTARY_FULL_STEP": "False",
         "USE_FNIRSI_BUTTON": "True",
         "USE_USB": "False",
         "LN_ENABLE_USBD": "False",
