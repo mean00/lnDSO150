@@ -445,7 +445,7 @@ impl DSODisplay {
     }
 
     fn draw_info_header_on(tft: &mut Ili9341<'_>, row: usize, info: &str) {
-        let y_txt = DSO_HEIGHT_OFFSET + HEADER_LINE[row] * DSO_CHAR_HEIGHT - 4;
+        let y_txt = HEADER_Y[row];
         tft.set_text_color(TEXT_MUTED, BG_PANEL);
         tft.print(DSO_INFO_START_COLUMN + 6, y_txt, info);
     }
@@ -642,7 +642,7 @@ impl DSODisplay {
     fn print_measurement_on(tft: &mut Ili9341<'_>, row: usize, val: f32) {
         let mut buf = [0u8; 24];
         let s = fmt_pretty_volt(val, &mut buf);
-        let y = DSO_HEIGHT_OFFSET + DISPLAY_LINE[row] * DSO_CHAR_HEIGHT - 5;
+        let y = DISPLAY_Y[row];
         let x = DSO_INFO_START_COLUMN + 6;
         tft.set_cursor(x, y);
         tft.print_up_to(s, SCREEN_W - 2 - x);
@@ -650,11 +650,10 @@ impl DSODisplay {
 
     pub fn draw_fq(fq: i32) {
         with_tft(|tft| {
-            let y_cursor = DSO_HEIGHT_OFFSET + DISPLAY_LINE[FREQ_ROW] * DSO_CHAR_HEIGHT - 5;
+            let y_cursor = DISPLAY_Y[FREQ_ROW];
             let x = DSO_INFO_START_COLUMN + 6;
             if fq == 0 {
-                let y_box = DSO_HEIGHT_OFFSET + (DISPLAY_LINE[FREQ_ROW] - 1) * DSO_CHAR_HEIGHT;
-                tft.square(BG_PANEL, x, y_box, SCREEN_W - 2 - x, DSO_CHAR_HEIGHT);
+                tft.square(BG_PANEL, x, y_cursor - 13, SCREEN_W - 2 - x, 16);
                 tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
                 tft.print(x, y_cursor, "-");
                 return;
@@ -721,20 +720,20 @@ impl DSODisplay {
     }
 
     fn draw_delta_banner_on(tft: &mut Ili9341<'_>, text: &str) {
-        let bx = 4usize;
-        let by = DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 19;
-        let bw = DSO_WAVEFORM_WIDTH - 8;
-        let bh = 18usize;
+        let bx = 1usize;
+        let by = DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 22;
+        let bw = DSO_WAVEFORM_WIDTH - 2;
+        let bh = 21usize;
         tft.square(CURSOR_BG, bx, by, bw, bh);
+        tft.set_font_size(FontFamily::SmallFont);
+        tft.set_text_color(TEXT_PRIMARY, CURSOR_BG);
+        let tw = tft.string_length(text) + text.len().saturating_sub(1);
+        let tx = (bx + bw.saturating_sub(tw) / 2).saturating_sub(4).max(bx + 2);
+        tft.print(tx, by + 16, text);
         tft.hline(bx, by, bw, PILL_CURSOR);
         tft.hline(bx, by + bh - 1, bw, PILL_CURSOR);
         tft.vline(bx, by, bh, PILL_CURSOR);
         tft.vline(bx + bw - 1, by, bh, PILL_CURSOR);
-        tft.set_font_size(FontFamily::SmallFont);
-        tft.set_text_color(TEXT_PRIMARY, CURSOR_BG);
-        let tw = tft.string_length(text) + text.len().saturating_sub(1);
-        let tx = bx + bw.saturating_sub(tw) / 2;
-        tft.print(tx, by + 13, text);
         tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
     }
 
@@ -798,7 +797,7 @@ impl DSODisplay {
     #[cfg(feature = "show_fps")]
     pub fn draw_fps(fps: u32) {
         const FPS_CLEAR_X: usize = DSO_INFO_START_COLUMN + 2;
-        const FPS_CLEAR_Y: usize = 191;
+        const FPS_CLEAR_Y: usize = 190;
         const FPS_CLEAR_H: usize = 17;
         const FPS_BASELINE_Y: usize = 204;
         const FPS_RIGHT_X: usize = SCREEN_W - 4;

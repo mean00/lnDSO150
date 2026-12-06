@@ -39,8 +39,6 @@ pub const SCALE_STEP: usize = 20;
 pub const C_X: usize = 12;
 pub const C_Y: usize = 10;
 
-pub const DSO_CHAR_HEIGHT: usize = 18;
-pub const DSO_HEIGHT_OFFSET: usize = 1;
 pub const DSO_INFO_START_COLUMN: usize = 242;
 pub const BAR_HEIGHT: usize = 28;
 pub const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 212 (1px divider at 209, pills at 213..237)
@@ -52,7 +50,7 @@ pub const PILL_X: [usize; 5] = [2, 78, 154, 216, 278];
 pub const PILL_W: [usize; 5] = [74, 74, 60, 60, 40];
 
 pub const LED_X_OFFSET: usize = 8;
-pub const LED_Y_OFFSET: usize = 3;
+pub const LED_Y_OFFSET: usize = 2;
 pub const LED_WIDTH: usize = SCREEN_W - DSO_INFO_START_COLUMN - LED_X_OFFSET * 2;
 pub const LED_HEIGHT: usize = 15;
 
@@ -66,23 +64,21 @@ pub const FREQ_ROW: usize = 2;
 pub const TRIGGER_ROW: usize = 3;
 pub const VOLTAGE_OFFSET_ROW: usize = 4;
 
-pub const RIGHT_HAND_OFFSET: usize = 0;
-
-pub const DISPLAY_LINE: [usize; 5] = [
-    RIGHT_HAND_OFFSET + 2, // MIN_ROW
-    RIGHT_HAND_OFFSET + 3, // MAX_ROW
-    RIGHT_HAND_OFFSET + 5, // FREQ_ROW
-    RIGHT_HAND_OFFSET + 7, // TRIGGER_ROW
-    RIGHT_HAND_OFFSET + 9, // VOLTAGE_OFFSET_ROW
+// Direct baseline Y coordinates (in pixels) for the right-hand stats column (`y = 0..208`)
+pub const DISPLAY_Y: [usize; 5] = [
+    48,  // MIN_ROW
+    64,  // MAX_ROW
+    105, // FREQ_ROW
+    146, // TRIGGER_ROW
+    186, // VOLTAGE_OFFSET_ROW
 ];
 
-pub const HEADER_LINE: [usize; 6] = [
-    RIGHT_HAND_OFFSET + 1,  // MIN_ROW ("MnMx")
-    RIGHT_HAND_OFFSET + 1,  // MAX_ROW
-    RIGHT_HAND_OFFSET + 4,  // FREQ_ROW ("Freq")
-    RIGHT_HAND_OFFSET + 6,  // TRIGGER_ROW ("Trigg")
-    RIGHT_HAND_OFFSET + 8,  // VOLTAGE_OFFSET_ROW ("Offset")
-    RIGHT_HAND_OFFSET + 10, // ARMING_ROW
+pub const HEADER_Y: [usize; 5] = [
+    32,  // MIN_ROW ("MnMx")
+    32,  // MAX_ROW
+    86,  // FREQ_ROW ("Freq")
+    127, // TRIGGER_ROW ("Trigg")
+    168, // VOLTAGE_OFFSET_ROW ("Offset")
 ];
 
 // Bottom-bar column indices (1-based, matching `DSODisplay::MODE_TYPE` in `dso_display.h`)

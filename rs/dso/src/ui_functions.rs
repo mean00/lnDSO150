@@ -116,7 +116,7 @@ fn push_bytes(dst: &mut [u8], pos: &mut usize, src: &[u8]) {
 fn fmt_time_delta(dt_us: f32, out: &mut [u8; 32]) -> &str {
     let mut pos = 0usize;
     let mut tmp = [0u8; 24];
-    push_bytes(out, &mut pos, b"dT: ");
+    push_bytes(out, &mut pos, b"dT:");
     if dt_us < 0.5 {
         push_bytes(out, &mut pos, b"0us");
         return core::str::from_utf8(&out[..pos]).unwrap_or("");
@@ -129,7 +129,7 @@ fn fmt_time_delta(dt_us: f32, out: &mut [u8; 32]) -> &str {
         push_bytes(out, &mut pos, s.as_bytes());
     }
     let hz = 1_000_000.0 / dt_us;
-    push_bytes(out, &mut pos, b" (");
+    push_bytes(out, &mut pos, b"/");
     if hz >= 1000.0 {
         let s = fmt_float_02_2(hz / 1000.0, 2, "kHz", &mut tmp);
         push_bytes(out, &mut pos, s.as_bytes());
@@ -137,7 +137,6 @@ fn fmt_time_delta(dt_us: f32, out: &mut [u8; 32]) -> &str {
         let s = fmt_float_02_2(hz, 1, "Hz", &mut tmp);
         push_bytes(out, &mut pos, s.as_bytes());
     }
-    push_bytes(out, &mut pos, b")");
     core::str::from_utf8(&out[..pos]).unwrap_or("")
 }
 
