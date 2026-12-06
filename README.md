@@ -15,6 +15,25 @@
 
 ---
 
+## 🖼️ Gallery
+
+### Front panel
+
+<p align="center">
+  <img src="assets/web/ui.png" alt="DSO 150 ui " width="360">
+</p>
+<p align="center">
+  <img src="assets/web/front.jpg" alt="DSO 150 front panel" width="360">
+</p>
+
+### Rotary Mod
+
+<p align="center">
+  <img src="assets/web/vf103_pcb.jpg" alt="GD32VF103 PCB" width="360">
+</p>
+
+---
+
 ## ✨ Features
 
 | Category             | Details                                                                                                             |
@@ -214,25 +233,6 @@ flowchart TD
 - **Control** (`src/dso_control.cpp`, `src/dso_uiFunctions.cpp`): buttons + rotary encoder → a menu-node state machine (`key` / `redraw` / `incdec` / `next`).
 - **Rust core** (`rs/dso` + `rs/dso_wrapper`): `no_std` ports of display, control, capture state, menu engine, etc., wired in through **Corrosion** behind `USE_RUST` (on by default). Rust is used where type-safety pays off; tight DMA/timer ISR code stays in C/C++.
 - **Cross-arch HAL**: the same esprit API spans ARM (M3/M4) and RISC-V (GD32VF103), with a shared FreeRTOS port.
-
----
-
-## 🖼️ Gallery
-
-### Front panel
-
-<p align="center">
-  <img src="assets/web/ui.png" alt="DSO 150 ui " width="360">
-</p>
-<p align="center">
-  <img src="assets/web/front.jpg" alt="DSO 150 front panel" width="360">
-</p>
-
-### Rotary Mod
-
-<p align="center">
-  <img src="assets/web/vf103_pcb.jpg" alt="GD32VF103 PCB" width="360">
-</p>
 
 ---
 
