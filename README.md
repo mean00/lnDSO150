@@ -1,7 +1,3 @@
-<picture>
-  <img alt="lnDSO150 — DSO 150 / DSO Shell firmware" src="assets/web/front.jpg" width="100%">
-</picture>
-
 <h1 align="center">🔬 lnDSO150 — Modern Firmware for the DSO 150 / DSO Shell</h1>
 
 <p align="center">
