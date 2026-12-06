@@ -119,7 +119,7 @@ impl ShowCapture {
             DSODisplay::draw_fq(fq);
             DSODisplay::draw_min_max(v_min, v_max);
         }
-        crate::ui_functions::UiFunctions::redraw_markers_overlay();
+        crate::ui_functions::UiFunctions::redraw_markers_overlay_after_wave();
 
         #[cfg(feature = "show_fps")]
         {

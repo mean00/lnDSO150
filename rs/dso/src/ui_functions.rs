@@ -241,6 +241,14 @@ impl UiFunctions {
     }
 
     pub fn redraw_markers_overlay() {
+        Self::redraw_markers_overlay_impl(false);
+    }
+
+    pub fn redraw_markers_overlay_after_wave() {
+        Self::redraw_markers_overlay_impl(true);
+    }
+
+    fn redraw_markers_overlay_impl(after_wave: bool) {
         MARKERS.with(|m| match m.mode {
             MarkerMode::Off => {}
             MarkerMode::Time => {
@@ -249,12 +257,12 @@ impl UiFunctions {
                     / (SCALE_STEP as f32);
                 let mut buf = [0u8; 32];
                 let txt = fmt_time_delta(dt_us, &mut buf);
-                DSODisplay::draw_time_cursors(m.t_px[0], m.t_px[1], m.active_idx, txt);
+                DSODisplay::draw_time_cursors(m.t_px[0], m.t_px[1], m.active_idx, txt, after_wave);
             }
             MarkerMode::Volt => {
                 let mut buf = [0u8; 32];
                 let txt = fmt_volt_delta(m.v_px[0], m.v_px[1], &mut buf);
-                DSODisplay::draw_volt_cursors(m.v_px[0], m.v_px[1], m.active_idx, txt);
+                DSODisplay::draw_volt_cursors(m.v_px[0], m.v_px[1], m.active_idx, txt, after_wave);
             }
         });
     }
@@ -286,6 +294,7 @@ impl UiFunctions {
             old
         });
         if prev != MarkerMode::Off {
+            DSODisplay::invalidate_marker_cache();
             MainLoop::redraw_everything();
             ShowCapture::invalidate_status_badge();
             ShowCapture::redraw_cached();
@@ -323,7 +332,6 @@ impl UiFunctions {
                     if key == DsoButton::Rotary {
                         if marker_mode != MarkerMode::Off {
                             MARKERS.with(|m| m.active_idx = 1 - m.active_idx);
-                            Self::redraw_waveform_and_trig();
                             Self::redraw_markers_overlay();
                             Self::draw_marker_pill();
                         } else {
@@ -450,7 +458,6 @@ impl UiFunctions {
                     }
                     MarkerMode::Off => {}
                 });
-                Self::redraw_waveform_and_trig();
                 Self::redraw_markers_overlay();
             } else if let Some(menu) = CURRENT_MENU.with(|m| *m) {
                 menu.incdec(incdec);
