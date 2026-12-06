@@ -59,9 +59,11 @@ const COMBO_T2_TRGO: u32 = 20;
 const COMBO_T3_CH3: u32 = 33;
 
 const LN_IRQ_ADC0_1_NUM: i32 = 18;
+const LN_IRQ_DELAY_TIMER_NUM: i32 = 28; // LN_IRQ_TIMER1 + POST_TRIGGER_DELAY_TIMER_IDX - 1
+const DELAY_TIMER_IRQ_PRIO: i32 = 2;
 const ADC_WATCHDOG_IRQ_PRIO: i32 = 3;
-/// Post-trigger samples to capture (`120` displayed samples + `1` sample completion cushion).
-const POST_TRIGGER_TARGET_SAMPLES: usize = 121;
+/// Post-trigger samples to capture (`120` displayed samples).
+const POST_TRIGGER_TARGET_SAMPLES: usize = 120;
 const US_PER_SEC_U32: u32 = 1_000_000;
 
 static ACTIVE_ADC_PTR: AtomicPtr<RsDsoAdc> = AtomicPtr::new(null_mut());
@@ -214,6 +216,7 @@ impl RsDsoAdc {
             ln_disable_interrupt(&LN_IRQ_ADC0_1_NUM);
             ln_set_interrupt_handler(&LN_IRQ_ADC0_1_NUM, Some(adc01_watchdog_irq));
             ln_irq_set_priority(&LN_IRQ_ADC0_1_NUM, ADC_WATCHDOG_IRQ_PRIO);
+            ln_irq_set_priority(&LN_IRQ_DELAY_TIMER_NUM, DELAY_TIMER_IRQ_PRIO);
         }
 
         let regs = adc_regs_mut(instance);
@@ -617,15 +620,15 @@ impl RsDsoAdc {
     }
 
     pub fn stop_capture(&mut self) {
-        self.disable_watchdog_irq();
-        if let Some(dt) = self.delay_timer.as_mut() {
-            dt.disable_interrupt();
-        }
         self.stop_adc_timer();
         let regs = adc_regs_mut(self.instance);
         let ctl1 = read_reg(&regs.ctl1) & !(ADC_CTL1_DMA | ADC_CTL1_CTN);
         write_reg(&mut regs.ctl1, ctl1);
         self.dma.end_transfer();
+        self.disable_watchdog_irq();
+        if let Some(dt) = self.delay_timer.as_mut() {
+            dt.disable_interrupt();
+        }
         self.state = DsoAdcState::Idle;
     }
 
@@ -746,7 +749,8 @@ impl RsDsoAdc {
                 let trig_loc = self.query_refine_trigger(self.state, ring, cur);
                 self.trigger_location = trig_loc;
 
-                let consumed = (cur + n - (trig_loc % n)) % n;
+                let cur_now = self.current_dma_index();
+                let consumed = (cur_now + n - (trig_loc % n)) % n;
                 let rem_samples = POST_TRIGGER_TARGET_SAMPLES.saturating_sub(consumed);
                 if rem_samples == 0 {
                     self.finish_triggered_capture();
