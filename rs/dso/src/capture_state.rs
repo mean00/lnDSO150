@@ -49,6 +49,10 @@ impl DsoCaptureState {
         }
     }
 
+    pub fn is_capturing() -> bool {
+        CAPTURING.load(Ordering::Relaxed)
+    }
+
     pub fn get_arming_mode() -> ArmingMode {
         ARMING_MODE.load(Ordering::Relaxed)
     }

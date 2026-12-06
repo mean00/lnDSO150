@@ -264,22 +264,26 @@ impl DSODisplay {
         with_tft(Self::draw_grid_on);
     }
 
-    pub fn draw_triggered(triggered: bool) {
-        let pill_color = if triggered { STATUS_GREEN } else { STATUS_RED };
-        let fg = if triggered { BG_MAIN } else { TEXT_PRIMARY };
+    pub fn draw_status_badge(text: &str, bg: u16, fg: u16) {
         with_tft(|tft| {
             tft.centered_button(
                 DSO_INFO_START_COLUMN + LED_X_OFFSET,
                 LED_Y_OFFSET,
                 LED_WIDTH,
                 LED_HEIGHT,
-                "TRIG",
+                text,
                 fg,
-                pill_color,
+                bg,
                 BG_PANEL,
             );
             tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
         });
+    }
+
+    pub fn draw_triggered(triggered: bool) {
+        let pill_color = if triggered { STATUS_GREEN } else { STATUS_RED };
+        let fg = if triggered { BG_MAIN } else { TEXT_PRIMARY };
+        Self::draw_status_badge("TRIG", pill_color, fg);
     }
 
     fn erase_vertical_span_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, sz: usize) {
@@ -540,7 +544,35 @@ impl DSODisplay {
         });
     }
 
-    // --- Bottom bar (`y = 221..239`): 5 flat rounded pills ---
+    fn draw_pill_on(tft: &mut Ili9341<'_>, x: usize, w: usize, text: &str, fg: u16, bg: u16) {
+        let radius = (PILL_HEIGHT / 4).max(2);
+        tft.fill_round_rect(x, PILL_Y, w, PILL_HEIGHT, radius, BG_BAR, bg);
+        tft.set_font_size(FontFamily::MediumFont);
+        let max_w = w.saturating_sub(4);
+        let mut fit_end = 0;
+        let mut tw = 0;
+        for end in 1..=text.len() {
+            if !text.is_char_boundary(end) {
+                continue;
+            }
+            let slice = &text[..end];
+            let cw = tft.string_length(slice) + slice.len().saturating_sub(1);
+            if cw <= max_w {
+                fit_end = end;
+                tw = cw;
+            } else {
+                break;
+            }
+        }
+        let clipped = &text[..fit_end];
+        let left = w.saturating_sub(tw) / 2;
+        tft.set_text_color(fg, bg);
+        tft.print(x + left, PILL_Y + (PILL_HEIGHT * 3) / 4 + 2, clipped);
+        tft.set_font_size(FontFamily::SmallFont);
+        tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+    }
+
+    // --- Bottom bar (`y = 212..236`): 5 flat rounded pills using 11pt MediumFont ---
     fn generic_bottom_draw_on(
         tft: &mut Ili9341<'_>,
         column: usize,
@@ -548,19 +580,28 @@ impl DSODisplay {
         highlight: bool,
         accent_fg: u16,
     ) {
-        let x = PILL_MARGIN_X + (column - 1) * PILL_STRIDE_X;
-        if x >= SCREEN_W {
+        let idx = column.saturating_sub(1);
+        if idx >= PILL_X.len() {
             return;
         }
-        let w = PILL_WIDTH.min(SCREEN_W - x);
+        let x = PILL_X[idx];
+        let w = PILL_W[idx].min(SCREEN_W - x);
         let fg = if highlight { TEXT_PRIMARY } else { accent_fg };
         let button_color = if highlight {
             PILL_ACTIVE
         } else {
             PILL_INACTIVE
         };
-        tft.centered_button(x, PILL_Y, w, PILL_HEIGHT, text, fg, button_color, BG_BAR);
-        tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+        Self::draw_pill_on(tft, x, w, text, fg, button_color);
+    }
+
+    pub fn draw_cursor_pill(text: &str) {
+        with_tft(|tft| {
+            let idx = COL_STAT_COUPLING - 1;
+            let x = PILL_X[idx];
+            let w = PILL_W[idx].min(SCREEN_W - x);
+            Self::draw_pill_on(tft, x, w, text, TEXT_PRIMARY, PILL_CURSOR);
+        });
     }
 
     pub fn draw_volt(text: &str, highlight: bool) {
@@ -660,12 +701,106 @@ impl DSODisplay {
         });
     }
 
+    fn draw_dashed_vline_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, y_rel_end: usize, color: u16) {
+        let mut y = y_rel_start;
+        while y < y_rel_end {
+            let len = 3.min(y_rel_end - y);
+            tft.vline(x, y + DSO_WAVEFORM_OFFSET, len, color);
+            y += 6;
+        }
+    }
+
+    fn draw_dashed_hline_on(tft: &mut Ili9341<'_>, y_rel: usize, x_start: usize, x_end: usize, color: u16) {
+        let y = y_rel + DSO_WAVEFORM_OFFSET;
+        let mut x = x_start;
+        while x < x_end {
+            let len = 3.min(x_end - x);
+            tft.hline(x, y, len, color);
+            x += 6;
+        }
+    }
+
+    fn draw_delta_banner_on(tft: &mut Ili9341<'_>, text: &str) {
+        let bx = 4usize;
+        let by = DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 19;
+        let bw = DSO_WAVEFORM_WIDTH - 8;
+        let bh = 18usize;
+        tft.square(CURSOR_BG, bx, by, bw, bh);
+        tft.hline(bx, by, bw, PILL_CURSOR);
+        tft.hline(bx, by + bh - 1, bw, PILL_CURSOR);
+        tft.vline(bx, by, bh, PILL_CURSOR);
+        tft.vline(bx + bw - 1, by, bh, PILL_CURSOR);
+        tft.set_font_size(FontFamily::SmallFont);
+        tft.set_text_color(TEXT_PRIMARY, CURSOR_BG);
+        let tw = tft.string_length(text) + text.len().saturating_sub(1);
+        let tx = bx + bw.saturating_sub(tw) / 2;
+        tft.print(tx, by + 13, text);
+        tft.set_text_color(TEXT_PRIMARY, BG_PANEL);
+    }
+
+    pub fn redraw_full_waveform_bg() {
+        with_tft(|tft| {
+            tft.square(BG_MAIN, 0, 0, DSO_INFO_START_COLUMN, BAR_Y - 3);
+            Self::draw_grid_on(tft);
+        });
+        DISPLAY.with(|st| st.prev_valid = false);
+    }
+
+    pub fn draw_time_cursors(t1: usize, t2: usize, active_idx: usize, delta_text: &str) {
+        with_tft(|tft| {
+            let y_top = 18usize;
+            let y_bot = DSO_WAVEFORM_HEIGHT - 21;
+            Self::draw_dashed_vline_on(tft, t1, y_top, y_bot, CURSOR_1);
+            Self::draw_dashed_vline_on(tft, t2, y_top, y_bot, CURSOR_2);
+
+            let badge_w = 26usize;
+            let badge_h = 15usize;
+            for (idx, (tx, col, lbl)) in [(t1, CURSOR_1, "T1"), (t2, CURSOR_2, "T2")].iter().enumerate() {
+                let bx = tx.saturating_sub(badge_w / 2).min(DSO_WAVEFORM_WIDTH - badge_w);
+                let by = DSO_WAVEFORM_OFFSET + 2;
+                let fg = if idx == active_idx { TEXT_PRIMARY } else { BG_MAIN };
+                tft.square(*col, bx, by, badge_w, badge_h);
+                tft.set_font_size(FontFamily::SmallFont);
+                tft.set_text_color(fg, *col);
+                let tw = tft.string_length(lbl) + lbl.len().saturating_sub(1);
+                let lx = bx + badge_w.saturating_sub(tw) / 2;
+                tft.print(lx, by + 12, lbl);
+            }
+            Self::draw_delta_banner_on(tft, delta_text);
+        });
+    }
+
+    pub fn draw_volt_cursors(v1_rel: usize, v2_rel: usize, active_idx: usize, delta_text: &str) {
+        with_tft(|tft| {
+            let x_start = 28usize;
+            let x_end = DSO_WAVEFORM_WIDTH - 2;
+            Self::draw_dashed_hline_on(tft, v1_rel, x_start, x_end, CURSOR_1);
+            Self::draw_dashed_hline_on(tft, v2_rel, x_start, x_end, CURSOR_2);
+
+            let badge_w = 26usize;
+            let badge_h = 15usize;
+            for (idx, (vy, col, lbl)) in [(v1_rel, CURSOR_1, "V1"), (v2_rel, CURSOR_2, "V2")].iter().enumerate() {
+                let by = (vy + DSO_WAVEFORM_OFFSET)
+                    .saturating_sub(badge_h / 2)
+                    .clamp(DSO_WAVEFORM_OFFSET + 1, DSO_WAVEFORM_OFFSET + DSO_WAVEFORM_HEIGHT - 21 - badge_h);
+                let fg = if idx == active_idx { TEXT_PRIMARY } else { BG_MAIN };
+                tft.square(*col, 2, by, badge_w, badge_h);
+                tft.set_font_size(FontFamily::SmallFont);
+                tft.set_text_color(fg, *col);
+                let tw = tft.string_length(lbl) + lbl.len().saturating_sub(1);
+                let lx = 2 + badge_w.saturating_sub(tw) / 2;
+                tft.print(lx, by + 12, lbl);
+            }
+            Self::draw_delta_banner_on(tft, delta_text);
+        });
+    }
+
     #[cfg(feature = "show_fps")]
     pub fn draw_fps(fps: u32) {
         const FPS_CLEAR_X: usize = DSO_INFO_START_COLUMN + 2;
-        const FPS_CLEAR_Y: usize = 197;
-        const FPS_CLEAR_H: usize = 18;
-        const FPS_BASELINE_Y: usize = 210;
+        const FPS_CLEAR_Y: usize = 191;
+        const FPS_CLEAR_H: usize = 17;
+        const FPS_BASELINE_Y: usize = 204;
         const FPS_RIGHT_X: usize = SCREEN_W - 4;
 
         let clamped = fps.min(999);

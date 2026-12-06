@@ -34,8 +34,8 @@ pub fn init_rust_tft() {
         320,
         Box::new(access),
         &crate::fonts::wareeb9::waree_bold9pt7b,
-        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
-        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold11pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold11pt7b,
     );
     tft.set_rotation(1);
     TFT.init(tft);

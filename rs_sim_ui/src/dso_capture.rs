@@ -85,6 +85,10 @@ impl TimeBase {
     pub fn as_text(self) -> &'static str {
         TIME_NAMES[self as usize]
     }
+
+    pub fn us_per_div(self) -> f32 {
+        TIME_US_PER_DIV[self as usize]
+    }
 }
 
 #[repr(i32)]

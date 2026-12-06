@@ -1,6 +1,6 @@
 //! Safe, static Rust implementation of show::showCapture and show::showTriggerState.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use rust_esprit::{ConstSingleton, time_ms};
 
 use crate::capture_state::{ArmingMode, DsoCaptureState};
@@ -8,12 +8,16 @@ use crate::dso_capture::DSOCapture;
 use crate::dso_display::{
     DSODisplay, WAVE_Q2_CENTER_BIAS, WAVE_Q2_MAX, WAVE_Q2_MIN, WAVE_Q2_SHIFT, WAVE_Q2_SUBPIXELS,
 };
-use crate::dso_display_const::{DSO_WAVEFORM_HEIGHT, DSO_WAVEFORM_WIDTH};
+use crate::dso_display_const::{
+    BG_MAIN, DSO_WAVEFORM_HEIGHT, DSO_WAVEFORM_WIDTH, STATUS_AMBER, STATUS_GREEN, STATUS_RED,
+    TEXT_PRIMARY, TRIG_LINE_CYAN,
+};
 
 static LAST_REFRESH_MS: AtomicU32 = AtomicU32::new(0);
 static LAST_CAPTURE_MS16: AtomicU32 = AtomicU32::new(0);
-static LAST_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static LAST_STATUS_KIND: AtomicU8 = AtomicU8::new(255);
 static VOLTAGE_OFFSET_BITS: AtomicU32 = AtomicU32::new(0);
+static LAST_V_MID_BITS: AtomicU32 = AtomicU32::new(0);
 #[cfg(feature = "show_fps")]
 static FPS_LAST_MS: AtomicU32 = AtomicU32::new(0);
 #[cfg(feature = "show_fps")]
@@ -39,6 +43,20 @@ impl ShowCapture {
 
     pub fn set_voltage_offset(v: f32) {
         VOLTAGE_OFFSET_BITS.store(v.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn get_last_v_mid() -> f32 {
+        f32::from_bits(LAST_V_MID_BITS.load(Ordering::Relaxed))
+    }
+
+    pub fn redraw_cached() {
+        WAVE_Q2_BUF.with(|q2_buf| {
+            DSODisplay::draw_wave_form_q2(&q2_buf[..]);
+        });
+    }
+
+    pub fn invalidate_status_badge() {
+        LAST_STATUS_KIND.store(255, Ordering::Relaxed);
     }
 
     fn convert_and_draw(nb: i32, offset: f32, gain_q2: f32) {
@@ -97,9 +115,11 @@ impl ShowCapture {
         Self::convert_and_draw(nb, offset, gain_q2);
 
         if let Some(fq) = fq_opt {
+            LAST_V_MID_BITS.store(((v_min + v_max) * 0.5).to_bits(), Ordering::Relaxed);
             DSODisplay::draw_fq(fq);
             DSODisplay::draw_min_max(v_min, v_max);
         }
+        crate::ui_functions::UiFunctions::redraw_markers_overlay();
 
         #[cfg(feature = "show_fps")]
         {
@@ -132,10 +152,24 @@ impl ShowCapture {
             now - last
         };
         let triggered = elapsed < 50;
-        if triggered != LAST_TRIGGERED.load(Ordering::Relaxed) {
-            DSODisplay::draw_triggered(triggered);
+        let kind: u8 = if !DsoCaptureState::is_capturing() {
+            0 // HOLD
+        } else if DsoCaptureState::get_arming_mode() == ArmingMode::Single {
+            1 // WAIT
+        } else if triggered {
+            2 // RUN
+        } else {
+            3 // TRIG (no recent trigger)
+        };
+        if kind != LAST_STATUS_KIND.load(Ordering::Relaxed) {
+            LAST_STATUS_KIND.store(kind, Ordering::Relaxed);
+            match kind {
+                0 => DSODisplay::draw_status_badge("HOLD", STATUS_AMBER, BG_MAIN),
+                1 => DSODisplay::draw_status_badge("WAIT", TRIG_LINE_CYAN, BG_MAIN),
+                2 => DSODisplay::draw_status_badge("RUN", STATUS_GREEN, BG_MAIN),
+                _ => DSODisplay::draw_status_badge("TRIG", STATUS_RED, TEXT_PRIMARY),
+            }
         }
-        LAST_TRIGGERED.store(triggered, Ordering::Relaxed);
     }
 }
 

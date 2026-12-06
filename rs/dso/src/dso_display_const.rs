@@ -23,28 +23,33 @@ pub const TEXT_BAR_INACTIVE: u16 = rgb565(0xCB, 0xD5, 0xE1);
 
 pub const PILL_INACTIVE: u16 = rgb565(0x1A, 0x22, 0x30);
 pub const PILL_ACTIVE: u16 = rgb565(0x25, 0x63, 0xEB);
+pub const PILL_CURSOR: u16 = rgb565(0x7C, 0x3A, 0xED);
 pub const STATUS_GREEN: u16 = rgb565(0x22, 0xC5, 0x5E);
+pub const STATUS_AMBER: u16 = rgb565(0xF5, 0x9E, 0x0B);
 pub const STATUS_RED: u16 = rgb565(0xEF, 0x44, 0x44);
+
+pub const CURSOR_1: u16 = rgb565(0x38, 0xBD, 0xF8);
+pub const CURSOR_2: u16 = rgb565(0xF4, 0x72, 0xB6);
+pub const CURSOR_BG: u16 = rgb565(0x18, 0x20, 0x2C);
 
 pub const DSO_WAVEFORM_WIDTH: usize = 240;
 pub const DSO_WAVEFORM_HEIGHT: usize = 200;
-pub const DSO_WAVEFORM_OFFSET: usize = (SCREEN_H - DSO_WAVEFORM_HEIGHT) / 4; // 10
+pub const DSO_WAVEFORM_OFFSET: usize = 4;
 pub const SCALE_STEP: usize = 20;
 pub const C_X: usize = 12;
 pub const C_Y: usize = 10;
 
-pub const DSO_CHAR_HEIGHT: usize = 20;
+pub const DSO_CHAR_HEIGHT: usize = 18;
 pub const DSO_HEIGHT_OFFSET: usize = 1;
 pub const DSO_INFO_START_COLUMN: usize = 242;
-pub const BAR_HEIGHT: usize = 21;
-pub const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 219 (1px divider at 219, pills at 221..239)
+pub const BAR_HEIGHT: usize = 28;
+pub const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 212 (1px divider at 209, pills at 213..237)
 pub const BG_STATS_HEIGHT: usize = BAR_Y;
 
-pub const PILL_MARGIN_X: usize = 2;
-pub const PILL_STRIDE_X: usize = 64;
-pub const PILL_WIDTH: usize = 60;
-pub const PILL_HEIGHT: usize = 20;
+pub const PILL_HEIGHT: usize = 24;
 pub const PILL_Y: usize = BAR_Y;
+pub const PILL_X: [usize; 5] = [2, 78, 154, 216, 278];
+pub const PILL_W: [usize; 5] = [74, 74, 60, 60, 40];
 
 pub const LED_X_OFFSET: usize = 8;
 pub const LED_Y_OFFSET: usize = 3;
@@ -61,7 +66,7 @@ pub const FREQ_ROW: usize = 2;
 pub const TRIGGER_ROW: usize = 3;
 pub const VOLTAGE_OFFSET_ROW: usize = 4;
 
-pub const RIGHT_HAND_OFFSET: usize = 1;
+pub const RIGHT_HAND_OFFSET: usize = 0;
 
 pub const DISPLAY_LINE: [usize; 5] = [
     RIGHT_HAND_OFFSET + 2, // MIN_ROW
@@ -108,8 +113,8 @@ pub const MENU_ROW_TEXT_PAD: usize = 14;
 pub const MENU_ROW_LABEL_OFFSET_Y: usize = 23;
 pub const MENU_ROW_SMALL_OFFSET_Y: usize = 21;
 pub const MENU_ACTIVE_DOT_R: usize = 4;
-pub const MENU_BACK_W: usize = PILL_WIDTH;
-pub const MENU_BACK_X: usize = PILL_MARGIN_X + (COL_STAT_COUPLING - 1) * PILL_STRIDE_X;
+pub const MENU_BACK_W: usize = 60;
+pub const MENU_BACK_X: usize = SCREEN_W - MENU_BACK_W - 2;
 pub const MENU_INFO_CARD_Y: usize = 50;
 pub const MENU_INFO_CARD_H: usize = 132;
 pub const MENU_INFO_CARD_RADIUS: usize = 6;

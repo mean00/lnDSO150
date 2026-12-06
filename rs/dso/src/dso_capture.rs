@@ -139,6 +139,10 @@ impl TimeBase {
     pub fn sampling_fq(self) -> i32 {
         TIME_FQ[self as usize]
     }
+
+    pub fn us_per_div(self) -> f32 {
+        TIME_US_PER_DIV[self as usize]
+    }
 }
 
 #[repr(i32)]
@@ -246,6 +250,10 @@ const DISPLAY_GAINS: [f32; 11] = [
 
 const TIME_NAMES: [&str; NB_TIME_BASES] = [
     "10us", "20us", "50us", "100us", "200us", "500us", "1ms", "2ms", "5ms", "10ms", "20ms", "50ms",
+];
+
+const TIME_US_PER_DIV: [f32; NB_TIME_BASES] = [
+    10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0,
 ];
 
 const fn fq_us(us: i32) -> i32 {

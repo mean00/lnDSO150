@@ -6,7 +6,9 @@
 //! - 1 / KP1 / F1       : Voltage button (short: V/div <-> Offset, hold >=0.7s: Auto Setup)
 //! - 2 / KP2 / F2       : Time button (Timebase)
 //! - 3 / KP3 / F3       : Trigger button (Trigger mode <-> Trigger level)
-//! - 4 / KP4 / F4       : OK button (Single / Multi arming)
+//! - 4 / KP4 / F4       : OK button (short: Multi <-> Single, hold >=0.7s: Markers T/V)
+//! - M                  : Toggle Markers (Time / Off)
+//! - A                  : Auto Setup
 //! - 5 / KP5 / F5 / C   : Toggle Coupling (AC / DC / GND)
 //! - Mouse left-click   : Click or hold any bottom-bar button directly
 //! - Escape             : Quit
@@ -109,15 +111,21 @@ impl SimInputTracker {
             ui_event = true;
         }
 
-        let mouse_col = if is_mouse_button_down(MouseButton::Left) {
+        let pill_at_mouse = || -> Option<usize> {
             let (mx, my) = mouse_position();
             let lx = (mx / 2.0) as usize;
             let ly = (my / 2.0) as usize;
-            if (219..LCD_H).contains(&ly) && lx < LCD_W {
-                Some(lx / 64)
+            if (dso_display_const::BAR_Y..LCD_H).contains(&ly) && lx < LCD_W {
+                (0..5).find(|&i| {
+                    lx >= dso_display_const::PILL_X[i]
+                        && lx < dso_display_const::PILL_X[i] + dso_display_const::PILL_W[i]
+                })
             } else {
                 None
             }
+        };
+        let mouse_col = if is_mouse_button_down(MouseButton::Left) {
+            pill_at_mouse()
         } else {
             None
         };
@@ -148,6 +156,10 @@ impl SimInputTracker {
 
         if is_key_pressed(KeyCode::A) {
             DsoControl::push_button_event(DsoButton::Voltage, EVENT_LONG_PRESS);
+            ui_event = true;
+        }
+        if is_mouse_button_pressed(MouseButton::Right) && pill_at_mouse() == Some(4) {
+            DsoControl::push_button_event(DsoButton::Ok, EVENT_LONG_PRESS);
             ui_event = true;
         }
         if is_key_pressed(KeyCode::Key5)
@@ -182,6 +194,10 @@ impl SimInputTracker {
                 '(' => {
                     DsoControl::toggle_coupling();
                     coupling_changed = true;
+                }
+                'm' | 'M' => {
+                    DsoControl::push_button_event(DsoButton::Ok, EVENT_LONG_PRESS);
+                    ui_event = true;
                 }
                 _ => {}
             }

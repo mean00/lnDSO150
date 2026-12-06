@@ -100,8 +100,8 @@ pub fn init_sim_tft() {
         LCD_W,
         Box::new(SimAccess),
         &crate::fonts::wareeb9::waree_bold9pt7b,
-        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
-        &crate::fonts::arimo_regular14pt7b::Arimo_Bold14pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold11pt7b,
+        &crate::fonts::arimo_regular14pt7b::Arimo_Bold11pt7b,
     );
     tft.set_rotation(1);
     SIM_TFT.init(tft);
