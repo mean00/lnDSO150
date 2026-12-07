@@ -1,12 +1,12 @@
 //! PC simulator `MainLoop` shim providing `redraw_everything()` and `displayData`.
 
-use crate::dso_capture::DSOCapture;
+use crate::dso_capture::{DISPLAY_WAVEFORM_SAMPLES, DSOCapture};
 use crate::dso_control::DsoControl;
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
 use crate::dso_tft::with_tft;
 
-static mut DISPLAY_BUF_STORAGE: [u8; 240] = [0; 240];
+static mut DISPLAY_BUF_STORAGE: [u8; DISPLAY_WAVEFORM_SAMPLES] = [0; DISPLAY_WAVEFORM_SAMPLES];
 
 #[unsafe(no_mangle)]
 pub static mut displayData: *mut u8 = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();

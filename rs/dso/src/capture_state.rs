@@ -1,6 +1,6 @@
 //! Safe Rust implementation of DSOCaptureState.
 
-use crate::dso_capture::{CaptureState, DSOCapture};
+use crate::dso_capture::{CaptureState, DISPLAY_WAVEFORM_SAMPLES, DSOCapture};
 use atomic_enum::atomic_enum;
 use core::sync::atomic::{AtomicBool, Ordering};
 #[atomic_enum]
@@ -29,7 +29,7 @@ impl DsoCaptureState {
     pub fn start_capture() {
         CAPTURING.store(true, Ordering::Relaxed);
         if DSOCapture::state() == CaptureState::Stopped {
-            DSOCapture::start_capture(240);
+            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
         }
     }
 
@@ -43,7 +43,7 @@ impl DsoCaptureState {
 
     pub fn capture_processed() {
         match Self::get_arming_mode() {
-            ArmingMode::Multi => DSOCapture::start_capture(240),
+            ArmingMode::Multi => DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32),
             ArmingMode::Single => DSOCapture::stop_capture(),
             ArmingMode::Invalid => {}
         }

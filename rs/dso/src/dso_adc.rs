@@ -62,8 +62,8 @@ const LN_IRQ_ADC0_1_NUM: i32 = 18;
 const LN_IRQ_DELAY_TIMER_NUM: i32 = 28; // LN_IRQ_TIMER1 + POST_TRIGGER_DELAY_TIMER_IDX - 1
 const DELAY_TIMER_IRQ_PRIO: i32 = 2;
 const ADC_WATCHDOG_IRQ_PRIO: i32 = 3;
-/// Post-trigger samples to capture (`120` displayed samples).
-const POST_TRIGGER_TARGET_SAMPLES: usize = 120;
+/// Post-trigger samples to capture (`DISPLAY_WAVEFORM_SAMPLES / 2` = `160` displayed samples).
+const POST_TRIGGER_TARGET_SAMPLES: usize = crate::dso_capture::DISPLAY_WAVEFORM_SAMPLES / 2;
 const US_PER_SEC_U32: u32 = 1_000_000;
 
 static ACTIVE_ADC_PTR: AtomicPtr<RsDsoAdc> = AtomicPtr::new(null_mut());
@@ -690,7 +690,7 @@ impl RsDsoAdc {
         self.notify_done(true, trig_loc);
     }
 
-    /// Called once when DMA reaches `N / 2` (`128` samples), ensuring `>= 120` valid pre-trigger
+    /// Called once when DMA reaches `N / 2` (`168` samples), ensuring `>= 160` valid pre-trigger
     /// samples are present in the circular buffer before enabling the hardware Analog Watchdog IRQ.
     fn on_dma_prefill_done(&mut self, _half: bool) {
         if self.state != DsoAdcState::PreFill {

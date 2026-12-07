@@ -12,11 +12,20 @@ pub type CaptureCb = unsafe extern "C" fn();
 pub const NB_CAPTURE_VOLTAGE: i32 = 11;
 pub const NB_TIME_BASES: usize = 12;
 pub const NB_GAIN_RANGES: usize = 12;
-/// `240` displayed samples (`120` pre + `120` post) + `16` ISR stop-guard slots.
-pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 256;
+/// `320` displayed samples (`160` pre + `160` post) + `16` ISR stop-guard slots.
+pub const DSO_CAPTURE_INTERNAL_BUFFER_SIZE: usize = 336;
 const NUM_PING_PONG_BUFFERS: usize = 2;
 
-const DISPLAY_WAVEFORM_SAMPLES: usize = 240;
+pub const DISPLAY_WAVEFORM_SAMPLES: usize = 320;
+
+#[inline]
+const fn wrap_ring_idx(idx: usize) -> usize {
+    if idx >= DSO_CAPTURE_INTERNAL_BUFFER_SIZE {
+        idx - DSO_CAPTURE_INTERNAL_BUFFER_SIZE
+    } else {
+        idx
+    }
+}
 const PIXELS_PER_DIV: i32 = 20;
 const US_PER_SEC_PIXELS: i32 = PIXELS_PER_DIV * 1_000_000;
 
@@ -757,7 +766,7 @@ impl DSOCapture {
         let mut mmax = ADC_MIN_COUNTS;
 
         for i in 0..nb {
-            let idx = (start + i) & (DSO_CAPTURE_INTERNAL_BUFFER_SIZE - 1);
+            let idx = wrap_ring_idx(start + i);
             let adc = adc_buf[idx] as i32;
             if adc < mmin {
                 mmin = adc;
@@ -800,12 +809,11 @@ impl DSOCapture {
 
         let start = ready_ring_start(nb, was_triggered, trig);
         let ring = internal_adc_buf(ready_idx);
-        let mask = DSO_CAPTURE_INTERNAL_BUFFER_SIZE - 1;
 
         let mut xmin = ADC_MAX_COUNTS + 1;
         let mut xmax = ADC_MIN_COUNTS;
         for i in 0..nb {
-            let v = ring[(start + i) & mask] as i32;
+            let v = ring[wrap_ring_idx(start + i)] as i32;
             if v > xmax {
                 xmax = v;
             }
@@ -828,8 +836,8 @@ impl DSOCapture {
             if nb_edges >= MAX_FREQ_EDGES {
                 break;
             }
-            let s0 = ring[(start + i) & mask] as i32;
-            let s1 = ring[(start + i + 1) & mask] as i32;
+            let s0 = ring[wrap_ring_idx(start + i)] as i32;
+            let s1 = ring[wrap_ring_idx(start + i + 1)] as i32;
             if !looking_for_max {
                 if s0 > low_threshold && s1 <= low_threshold {
                     looking_for_max = true;
@@ -877,6 +885,10 @@ impl DSOCapture {
 
     pub fn get_trigger_voltage() -> f32 {
         f32::from_bits(TRIGGER_VOLT_BITS.load(Ordering::Acquire))
+    }
+
+    pub fn last_capture_triggered() -> bool {
+        READY_WAS_TRIGGERED.load(Ordering::Acquire)
     }
 
     pub fn get_cb() -> Option<CaptureCb> {

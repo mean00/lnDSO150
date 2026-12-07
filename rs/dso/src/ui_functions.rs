@@ -2,62 +2,50 @@
 
 use crate::auto_setup::run_auto_setup;
 use crate::capture_state::{ArmingMode, DsoCaptureState};
-use crate::dso_capture::DSOCapture;
+use crate::dso_capture::{DISPLAY_WAVEFORM_SAMPLES, DSOCapture};
 use crate::dso_control::{DsoButton, DsoControl, EVENT_LONG_PRESS, EVENT_SHORT_PRESS};
 use crate::dso_display::{DSODisplay, fmt_float_02_2};
-use crate::dso_display_const::{DSO_WAVEFORM_HEIGHT, DSO_WAVEFORM_WIDTH, SCALE_STEP};
+use crate::dso_display_const::{
+    DSO_WAVEFORM_HEIGHT, SCALE_STEP, WAVE_W_FULL, WAVE_W_STATS, WAVE_W_TILE,
+};
 use crate::main_loop::MainLoop;
 use crate::setting_menu::SettingMenu;
 use crate::show_capture::ShowCapture;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ActiveMenu {
-    VoltRange,
+enum TileMode {
+    None,
+    Stats,
     VoltOffset,
-    Time,
-    TriggerMode,
-    TriggerValue,
-    Arming,
+    Trigger(usize),
 }
 
-impl ActiveMenu {
-    fn my_key(self) -> DsoButton {
+impl TileMode {
+    fn wave_width(self) -> usize {
         match self {
-            Self::VoltRange | Self::VoltOffset => DsoButton::Voltage,
-            Self::Time => DsoButton::Time,
-            Self::TriggerMode | Self::TriggerValue => DsoButton::Trigger,
-            Self::Arming => DsoButton::Ok,
+            Self::None => WAVE_W_FULL,
+            Self::Stats => WAVE_W_STATS,
+            Self::VoltOffset | Self::Trigger(_) => WAVE_W_TILE,
         }
     }
+}
 
-    fn toggle_next(self) -> Option<Self> {
-        match self {
-            Self::VoltRange => Some(Self::VoltOffset),
-            Self::VoltOffset => Some(Self::VoltRange),
-            Self::TriggerMode => Some(Self::TriggerValue),
-            Self::TriggerValue => Some(Self::TriggerMode),
-            Self::Time | Self::Arming => None,
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RotaryTarget {
+    VoltRange,
+    VoltOffset,
+    TimeBase,
+    TrigMode,
+    TrigLevel,
+    TrigArming,
+}
 
-    fn top_for_button(btn: DsoButton) -> Option<Self> {
-        match btn {
-            DsoButton::Voltage => Some(Self::VoltRange),
-            DsoButton::Time => Some(Self::Time),
-            DsoButton::Trigger => Some(Self::TriggerMode),
-            DsoButton::Ok => Some(Self::Arming),
-            DsoButton::Up | DsoButton::Down | DsoButton::Rotary => None,
-        }
-    }
-
-    fn redraw(self, on: bool) {
-        match self {
-            Self::VoltRange => UiFunctions::volt_menu_redraw(on),
-            Self::VoltOffset => UiFunctions::volt_offset_redraw(on),
-            Self::Time => UiFunctions::time_redraw(on),
-            Self::TriggerMode => UiFunctions::volt_trigger_redraw(on),
-            Self::TriggerValue => UiFunctions::volt_trigger_value_redraw(on),
-            Self::Arming => UiFunctions::arming_redraw(on),
+impl RotaryTarget {
+    fn from_trig_row(row: usize) -> Self {
+        match row {
+            0 => Self::TrigMode,
+            1 => Self::TrigLevel,
+            _ => Self::TrigArming,
         }
     }
 
@@ -65,16 +53,18 @@ impl ActiveMenu {
         match self {
             Self::VoltRange => UiFunctions::volt_menu_incdec(inc),
             Self::VoltOffset => UiFunctions::volt_offset_incdec(inc),
-            Self::Time => UiFunctions::time_incdec(inc),
-            Self::TriggerMode => UiFunctions::volt_trigger_incdec(inc),
-            Self::TriggerValue => UiFunctions::volt_trigger_value_incdec(inc),
-            Self::Arming => UiFunctions::arming_incdec(inc),
+            Self::TimeBase => UiFunctions::time_incdec(inc),
+            Self::TrigMode => UiFunctions::volt_trigger_incdec(inc),
+            Self::TrigLevel => UiFunctions::volt_trigger_value_incdec(inc),
+            Self::TrigArming => UiFunctions::arming_incdec(inc),
         }
     }
 }
 
-static CURRENT_MENU: rust_esprit::ConstSingleton<Option<ActiveMenu>> =
-    rust_esprit::ConstSingleton::new(Some(ActiveMenu::VoltRange));
+static ACTIVE_TILE: rust_esprit::ConstSingleton<TileMode> =
+    rust_esprit::ConstSingleton::new(TileMode::None);
+static ROTARY_TARGET: rust_esprit::ConstSingleton<RotaryTarget> =
+    rust_esprit::ConstSingleton::new(RotaryTarget::VoltRange);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MarkerMode {
@@ -154,6 +144,82 @@ fn fmt_volt_delta(v1_rel: usize, v2_rel: usize, out: &mut [u8; 32]) -> &str {
 pub struct UiFunctions;
 
 impl UiFunctions {
+    pub fn is_stats_tile_open() -> bool {
+        ACTIVE_TILE.with(|t| *t == TileMode::Stats)
+    }
+
+    fn arming_text() -> &'static str {
+        match DsoCaptureState::get_arming_mode() {
+            ArmingMode::Single => "Sing",
+            ArmingMode::Multi => "Mult",
+            ArmingMode::Invalid => "???",
+        }
+    }
+
+    fn redraw_active_tile(redraw_frame: bool) {
+        let tile = ACTIVE_TILE.with(|t| *t);
+        match tile {
+            TileMode::None => {}
+            TileMode::Stats => {
+                let (mn, mx, fq) = ShowCapture::get_last_stats();
+                DSODisplay::draw_stats_tile(mn, mx, fq, redraw_frame);
+            }
+            TileMode::VoltOffset => {
+                DSODisplay::draw_offset_tile(ShowCapture::get_voltage_offset());
+            }
+            TileMode::Trigger(row) => {
+                DSODisplay::draw_trigger_tile(
+                    DSOCapture::get_trigger_mode_as_text(),
+                    DSOCapture::get_trigger_voltage(),
+                    Self::arming_text(),
+                    row,
+                );
+            }
+        }
+    }
+
+    fn redraw_bottom_pills() {
+        let target = ROTARY_TARGET.with(|r| *r);
+        let tile = ACTIVE_TILE.with(|t| *t);
+        let volt_on = matches!(target, RotaryTarget::VoltRange | RotaryTarget::VoltOffset)
+            || tile == TileMode::VoltOffset;
+        let time_on = target == RotaryTarget::TimeBase;
+        let trig_on = matches!(
+            target,
+            RotaryTarget::TrigMode | RotaryTarget::TrigLevel | RotaryTarget::TrigArming
+        ) || matches!(tile, TileMode::Trigger(_));
+        Self::volt_menu_redraw(volt_on);
+        Self::time_redraw(time_on);
+        Self::volt_trigger_redraw(trig_on);
+        DSODisplay::draw_stats_pill(tile == TileMode::Stats);
+        Self::draw_marker_pill();
+    }
+
+    fn set_tile(next_tile: TileMode) {
+        let prev_tile = ACTIVE_TILE.with(|t| {
+            let old = *t;
+            *t = next_tile;
+            old
+        });
+        let prev_w = prev_tile.wave_width();
+        let next_w = next_tile.wave_width();
+
+        if matches!(prev_tile, TileMode::Trigger(1)) && !matches!(next_tile, TileMode::Trigger(1)) {
+            Self::volt_trigger_value_redraw(false);
+        }
+
+        if prev_w != next_w {
+            DSODisplay::set_wave_width(next_w);
+            DSODisplay::redraw_full_waveform_bg();
+            ShowCapture::invalidate_status_badge();
+            ShowCapture::redraw_cached();
+        }
+        Self::redraw_active_tile(true);
+        if matches!(next_tile, TileMode::Trigger(1)) {
+            Self::volt_trigger_value_redraw(true);
+        }
+    }
+
     pub fn volt_menu_redraw(on: bool) {
         DSODisplay::draw_volt(DSOCapture::get_voltage_range_as_text(), on);
     }
@@ -163,8 +229,10 @@ impl UiFunctions {
         DSOCapture::set_voltage_range(next);
     }
 
-    pub fn volt_offset_redraw(on: bool) {
-        DSODisplay::print_offset_value(ShowCapture::get_voltage_offset(), on);
+    pub fn volt_offset_redraw(_on: bool) {
+        if ACTIVE_TILE.with(|t| *t == TileMode::VoltOffset) {
+            Self::redraw_active_tile(false);
+        }
     }
 
     pub fn volt_offset_incdec(inc: i32) {
@@ -182,7 +250,7 @@ impl UiFunctions {
         let mode = DSOCapture::get_trigger_mode().step(inc);
         DSOCapture::stop_capture();
         DSOCapture::set_trigger_mode(mode);
-        DSOCapture::start_capture(240);
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
     }
 
     pub fn volt_trigger_value_redraw(on: bool) {
@@ -190,7 +258,9 @@ impl UiFunctions {
         let v = DSOCapture::get_trigger_voltage();
         let vdisplay = v + ShowCapture::get_voltage_offset();
         DSODisplay::draw_voltage_trigger(on, (vdisplay * conv) as i32);
-        DSODisplay::print_trigger_value(v, on);
+        if matches!(ACTIVE_TILE.with(|t| *t), TileMode::Trigger(_)) {
+            Self::redraw_active_tile(false);
+        }
     }
 
     pub fn volt_trigger_value_incdec(inc: i32) {
@@ -203,7 +273,7 @@ impl UiFunctions {
 
             DSOCapture::stop_capture();
             DSOCapture::set_trigger_voltage(v);
-            DSOCapture::start_capture(240);
+            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
         }
     }
 
@@ -215,18 +285,13 @@ impl UiFunctions {
         let tb = DSOCapture::get_time_base().step(inc);
         DSOCapture::stop_capture();
         DSOCapture::set_time_base(tb);
-        DSOCapture::start_capture(240);
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
     }
 
-    pub fn arming_redraw(on: bool) {
-        let txt = match DsoCaptureState::get_arming_mode() {
-            ArmingMode::Single => "Sing",
-            ArmingMode::Multi => "Mult",
-            ArmingMode::Invalid => "???",
-        };
-        //crate::dso_tft::with_rust_tft(|tft| {
-        crate::dso_display::DSODisplay::draw_arming(txt, on);
-        //});
+    pub fn arming_redraw(_on: bool) {
+        if matches!(ACTIVE_TILE.with(|t| *t), TileMode::Trigger(_)) {
+            Self::redraw_active_tile(false);
+        }
     }
 
     pub fn arming_incdec(inc: i32) {
@@ -283,8 +348,10 @@ impl UiFunctions {
     fn redraw_waveform_and_trig() {
         DSODisplay::redraw_full_waveform_bg();
         ShowCapture::redraw_cached();
-        let is_trig_v = CURRENT_MENU.with(|m| *m == Some(ActiveMenu::TriggerValue));
-        Self::volt_trigger_value_redraw(is_trig_v);
+        let is_trig_v = matches!(ACTIVE_TILE.with(|t| *t), TileMode::Trigger(1));
+        if is_trig_v {
+            Self::volt_trigger_value_redraw(true);
+        }
     }
 
     fn exit_markers_if_active() {
@@ -303,15 +370,14 @@ impl UiFunctions {
     }
 
     pub fn init_ui_event() {
-        let cur = CURRENT_MENU.with(|m| *m);
-        Self::volt_menu_redraw(cur == Some(ActiveMenu::VoltRange));
-        Self::time_redraw(cur == Some(ActiveMenu::Time));
-        Self::volt_trigger_redraw(cur == Some(ActiveMenu::TriggerMode));
-        Self::arming_redraw(cur == Some(ActiveMenu::Arming));
-        Self::volt_trigger_value_redraw(cur == Some(ActiveMenu::TriggerValue));
-        Self::volt_offset_redraw(cur == Some(ActiveMenu::VoltOffset));
+        let tile = ACTIVE_TILE.with(|t| *t);
+        DSODisplay::set_wave_width(tile.wave_width());
+        Self::redraw_bottom_pills();
+        Self::redraw_active_tile(true);
+        if matches!(tile, TileMode::Trigger(1)) {
+            Self::volt_trigger_value_redraw(true);
+        }
         Self::redraw_markers_overlay();
-        Self::draw_marker_pill();
     }
 
     pub fn process_ui_event() {
@@ -355,10 +421,18 @@ impl UiFunctions {
                                 Self::draw_marker_pill();
                             }
                             MarkerMode::Off => {
-                                // Direct toggle Multi <-> Single
-                                Self::arming_incdec(1);
-                                let is_arm = CURRENT_MENU.with(|m| *m == Some(ActiveMenu::Arming));
-                                Self::arming_redraw(is_arm);
+                                let tile = ACTIVE_TILE.with(|t| *t);
+                                let next_tile = if tile == TileMode::Stats {
+                                    TileMode::None
+                                } else {
+                                    TileMode::Stats
+                                };
+                                // If returning from Trigger/VoltOffset tile, restore VoltRange on rotary
+                                if matches!(tile, TileMode::Trigger(_) | TileMode::VoltOffset) {
+                                    ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                                }
+                                Self::set_tile(next_tile);
+                                Self::redraw_bottom_pills();
                             }
                         }
                         continue;
@@ -368,68 +442,92 @@ impl UiFunctions {
                         Self::exit_markers_if_active();
                     }
 
-                    let cur = CURRENT_MENU.with(|m| *m);
-                    if let Some(menu) = cur {
-                        if menu.my_key() == key {
-                            menu.redraw(false);
-                            let next = menu.toggle_next().or_else(|| ActiveMenu::top_for_button(key));
-                            CURRENT_MENU.with(|m| *m = next);
-                            if let Some(m) = next {
-                                m.redraw(true);
+                    let tile = ACTIVE_TILE.with(|t| *t);
+                    let target = ROTARY_TARGET.with(|r| *r);
+                    match key {
+                        DsoButton::Voltage => {
+                            if tile == TileMode::VoltOffset {
+                                ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                                Self::set_tile(TileMode::None);
+                            } else if tile == TileMode::None && target == RotaryTarget::VoltRange {
+                                ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltOffset);
+                                Self::set_tile(TileMode::VoltOffset);
+                            } else {
+                                ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                                Self::set_tile(TileMode::None);
                             }
-                            continue;
                         }
-                        menu.redraw(false);
+                        DsoButton::Time => {
+                            ROTARY_TARGET.with(|r| *r = RotaryTarget::TimeBase);
+                            Self::set_tile(TileMode::None);
+                        }
+                        DsoButton::Trigger => {
+                            if let TileMode::Trigger(row) = tile {
+                                if row + 1 < 3 {
+                                    let next_row = row + 1;
+                                    ROTARY_TARGET
+                                        .with(|r| *r = RotaryTarget::from_trig_row(next_row));
+                                    Self::set_tile(TileMode::Trigger(next_row));
+                                } else {
+                                    ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                                    Self::set_tile(TileMode::None);
+                                }
+                            } else {
+                                ROTARY_TARGET.with(|r| *r = RotaryTarget::TrigMode);
+                                Self::set_tile(TileMode::Trigger(0));
+                            }
+                        }
+                        _ => {}
                     }
-
-                    let next = ActiveMenu::top_for_button(key);
-                    CURRENT_MENU.with(|m| *m = next);
-                    if let Some(m) = next {
-                        m.redraw(true);
-                    }
+                    Self::redraw_bottom_pills();
                 }
                 EVENT_LONG_PRESS => match key {
                     DsoButton::Rotary => {
                         Self::exit_markers_if_active();
                         DSOCapture::stop_capture();
                         SettingMenu::run();
+                        ACTIVE_TILE.with(|t| *t = TileMode::None);
+                        ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                        DSODisplay::set_wave_width(WAVE_W_FULL);
                         MainLoop::redraw_everything();
-                        CURRENT_MENU.with(|m| *m = Some(ActiveMenu::VoltRange));
                         Self::init_ui_event();
-                        DSOCapture::start_capture(240);
+                        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
                     }
                     DsoButton::Voltage => {
                         Self::exit_markers_if_active();
                         DSOCapture::stop_capture();
                         run_auto_setup();
+                        ACTIVE_TILE.with(|t| *t = TileMode::None);
+                        ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+                        DSODisplay::set_wave_width(WAVE_W_FULL);
                         MainLoop::redraw_everything();
-                        CURRENT_MENU.with(|m| *m = Some(ActiveMenu::VoltRange));
                         Self::init_ui_event();
-                        DSOCapture::start_capture(240);
+                        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
                     }
                     DsoButton::Time => {
                         Self::volt_trigger_value_redraw(false);
                         ShowCapture::set_voltage_offset(0.0);
-                        let is_ofs = CURRENT_MENU.with(|m| *m == Some(ActiveMenu::VoltOffset));
-                        Self::volt_offset_redraw(is_ofs);
-                        let is_trig_v = CURRENT_MENU.with(|m| *m == Some(ActiveMenu::TriggerValue));
-                        Self::volt_trigger_value_redraw(is_trig_v);
+                        Self::redraw_active_tile(false);
+                        if matches!(ACTIVE_TILE.with(|t| *t), TileMode::Trigger(1)) {
+                            Self::volt_trigger_value_redraw(true);
+                        }
                     }
                     DsoButton::Trigger => {
-                        let is_trig_v = CURRENT_MENU.with(|m| *m == Some(ActiveMenu::TriggerValue));
+                        let is_trig_v = matches!(ACTIVE_TILE.with(|t| *t), TileMode::Trigger(1));
                         Self::volt_trigger_value_redraw(false);
                         let mid = ShowCapture::get_last_v_mid();
                         DSOCapture::stop_capture();
                         DSOCapture::set_trigger_voltage(mid);
-                        DSOCapture::start_capture(240);
+                        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
                         Self::volt_trigger_value_redraw(is_trig_v);
                     }
                     DsoButton::Ok => {
                         let mode = MARKERS.with(|m| m.mode);
                         if mode == MarkerMode::Off {
+                            Self::set_tile(TileMode::None);
                             MARKERS.with(|m| m.mode = MarkerMode::Time);
                             Self::redraw_markers_overlay();
-                            Self::draw_marker_pill();
+                            Self::redraw_bottom_pills();
                         } else {
                             Self::exit_markers_if_active();
                         }
@@ -448,7 +546,7 @@ impl UiFunctions {
                 MARKERS.with(|m| match m.mode {
                     MarkerMode::Time => {
                         let idx = m.active_idx;
-                        let next = (m.t_px[idx] as i32 + step).clamp(4, (DSO_WAVEFORM_WIDTH - 4) as i32);
+                        let next = (m.t_px[idx] as i32 + step).clamp(4, (WAVE_W_FULL - 4) as i32);
                         m.t_px[idx] = next as usize;
                     }
                     MarkerMode::Volt => {
@@ -459,9 +557,14 @@ impl UiFunctions {
                     MarkerMode::Off => {}
                 });
                 Self::redraw_markers_overlay();
-            } else if let Some(menu) = CURRENT_MENU.with(|m| *m) {
-                menu.incdec(incdec);
-                menu.redraw(true);
+            } else {
+                let target = ROTARY_TARGET.with(|r| *r);
+                target.incdec(incdec);
+                Self::redraw_bottom_pills();
+                Self::redraw_active_tile(false);
+                if target == RotaryTarget::TrigLevel {
+                    Self::volt_trigger_value_redraw(true);
+                }
             }
         }
     }

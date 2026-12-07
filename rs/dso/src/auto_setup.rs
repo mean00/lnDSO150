@@ -2,7 +2,8 @@
 
 use crate::dso_capture::CaptureCb;
 use crate::dso_capture::{
-    DSOCapture, NB_CAPTURE_VOLTAGE, TimeBase, TriggerMode, VoltageRange, set_voltage_offset,
+    DISPLAY_WAVEFORM_SAMPLES, DSOCapture, NB_CAPTURE_VOLTAGE, TimeBase, TriggerMode, VoltageRange,
+    set_voltage_offset,
 };
 use crate::dso_display::DSODisplay;
 use rs_rtos::sync::{BinarySemaphore, BinarySemaphoreStorage};
@@ -59,7 +60,7 @@ impl AutoSetup {
 
         loop {
             let _ = Self::sem().try_take();
-            DSOCapture::start_capture(240);
+            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
             Self::sem().take();
 
             let (_x_min, x_max) = DSOCapture::get_data_minmax();
@@ -94,7 +95,7 @@ impl AutoSetup {
 
         loop {
             let _ = Self::sem().try_take();
-            DSOCapture::start_capture(240);
+            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
             Self::sem().take();
             let fq = DSOCapture::compute_frequency();
             if fq > 30 {
@@ -118,7 +119,7 @@ impl AutoSetup {
 
     fn auto_trigger(&mut self) -> bool {
         let _ = Self::sem().try_take();
-        DSOCapture::start_capture(240);
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
         Self::sem().take();
 
         let (x_min, x_max) = DSOCapture::get_data_minmax();

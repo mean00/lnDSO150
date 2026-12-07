@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 pub const NB_CAPTURE_VOLTAGE: i32 = 11;
-const SIM_SAMPLES: usize = 240;
+pub const DISPLAY_WAVEFORM_SAMPLES: usize = 320;
+const SIM_SAMPLES: usize = DISPLAY_WAVEFORM_SAMPLES;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +189,7 @@ static TRIGGER_MODE: AtomicI32 = AtomicI32::new(TriggerMode::Run as i32);
 static TRIGGER_VOLT_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static CAPTURE_STATE: AtomicI32 = AtomicI32::new(CaptureState::Running as i32);
 static COUPLING_AC: AtomicBool = AtomicBool::new(true);
+static SIM_WAS_TRIGGERED: AtomicBool = AtomicBool::new(false);
 
 pub struct DSOCapture;
 
@@ -209,10 +211,26 @@ impl DSOCapture {
         let is_dc = crate::dso_control::DsoControl::get_coupling_state()
             == crate::dso_control::DsoCoupling::Dc;
         let dc_offset = if is_dc { 1.65 } else { 0.0 };
-        let phase_shift = if Self::get_trigger_mode() == TriggerMode::Run {
-            phase
+        let amp = 1.65f32;
+        let mode = Self::get_trigger_mode();
+        let trig_v = Self::get_trigger_voltage();
+        let can_trig = !is_gnd
+            && mode != TriggerMode::Run
+            && trig_v >= (dc_offset - amp)
+            && trig_v <= (dc_offset + amp);
+        SIM_WAS_TRIGGERED.store(can_trig, Ordering::Release);
+
+        let mid_t_sec = ((SIM_SAMPLES / 2) as f32) * us_per_px * 1e-6;
+        let mid_arg = 2.0 * std::f32::consts::PI * 1000.0 * mid_t_sec;
+        let phase_shift = if can_trig {
+            let norm = ((trig_v - dc_offset) / amp).clamp(-1.0, 1.0);
+            let target_arg = match mode {
+                TriggerMode::Falling => std::f32::consts::PI - norm.asin(),
+                _ => norm.asin(),
+            };
+            target_arg - mid_arg
         } else {
-            0.0
+            phase
         };
         let buf = SIM_CAPTURE_BUF.as_mut();
         for (i, slot) in buf.iter_mut().enumerate() {
@@ -290,6 +308,10 @@ impl DSOCapture {
 
     pub fn get_trigger_voltage() -> f32 {
         f32::from_bits(TRIGGER_VOLT_BITS.load(Ordering::Acquire))
+    }
+
+    pub fn last_capture_triggered() -> bool {
+        SIM_WAS_TRIGGERED.load(Ordering::Acquire)
     }
 
     pub fn set_coupling_mode(is_ac: bool) {

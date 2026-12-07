@@ -8,7 +8,7 @@
 use rust_esprit::{EventGroup, LateSingleton, Pin};
 
 use crate::calibrate::DsoCalibrate;
-use crate::dso_capture::{DSOCapture, TimeBase, TriggerMode, VoltageRange};
+use crate::dso_capture::{DISPLAY_WAVEFORM_SAMPLES, DSOCapture, TimeBase, TriggerMode, VoltageRange};
 use crate::dso_control::{DsoControl, DsoCoupling, DsoEvent};
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
@@ -18,8 +18,8 @@ use crate::show_capture::ShowCapture;
 use crate::test_signal::TestSignal;
 use crate::ui_functions::UiFunctions;
 
-static mut CAPTURE_BUF_STORAGE: [f32; 240] = [0.0; 240];
-static mut DISPLAY_BUF_STORAGE: [u8; 240] = [0; 240];
+static mut CAPTURE_BUF_STORAGE: [f32; DISPLAY_WAVEFORM_SAMPLES] = [0.0; DISPLAY_WAVEFORM_SAMPLES];
+static mut DISPLAY_BUF_STORAGE: [u8; DISPLAY_WAVEFORM_SAMPLES] = [0; DISPLAY_WAVEFORM_SAMPLES];
 
 static EVT_GROUP: LateSingleton<EventGroup> = LateSingleton::empty();
 
@@ -121,7 +121,7 @@ impl MainLoop {
         Self::redraw_everything();
         UiFunctions::init_ui_event();
         DSOCapture::set_cb(Some(rs_capture_cb));
-        DSOCapture::start_capture(240);
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
         evt_grp
     }
 

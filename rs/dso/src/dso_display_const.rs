@@ -5,7 +5,7 @@ pub const fn rgb565(r: u8, g: u8, b: u8) -> u16 {
 pub const SCREEN_W: usize = 320;
 pub const SCREEN_H: usize = 240;
 
-pub const BG_MAIN: u16 = rgb565(0x0D, 0x11, 0x17);
+pub const BG_MAIN: u16 = 0x0000;
 pub const BG_PANEL: u16 = rgb565(0x13, 0x19, 0x22);
 pub const BG_BAR: u16 = rgb565(0x0F, 0x14, 0x1C);
 pub const BORDER_SUBTLE: u16 = rgb565(0x26, 0x30, 0x40);
@@ -32,54 +32,34 @@ pub const CURSOR_1: u16 = rgb565(0x38, 0xBD, 0xF8);
 pub const CURSOR_2: u16 = rgb565(0xF4, 0x72, 0xB6);
 pub const CURSOR_BG: u16 = rgb565(0x18, 0x20, 0x2C);
 
-pub const DSO_WAVEFORM_WIDTH: usize = 240;
+pub const WAVE_W_FULL: usize = 320;
+pub const WAVE_W_TILE: usize = 240;
+pub const WAVE_W_STATS: usize = 240;
+
+pub const DSO_WAVEFORM_WIDTH: usize = WAVE_W_FULL;
 pub const DSO_WAVEFORM_HEIGHT: usize = 200;
-pub const DSO_WAVEFORM_OFFSET: usize = 4;
+pub const DSO_WAVEFORM_OFFSET: usize = 8;
 pub const SCALE_STEP: usize = 20;
-pub const C_X: usize = 12;
 pub const C_Y: usize = 10;
 
-pub const DSO_INFO_START_COLUMN: usize = 242;
+pub const TILE_X: usize = 242;
+pub const STATS_TILE_X: usize = 242;
+pub const TILE_Y: usize = 6;
+pub const TILE_H: usize = 200;
+pub const TILE_RADIUS: usize = 6;
+
+pub const DSO_INFO_START_COLUMN: usize = TILE_X;
 pub const BAR_HEIGHT: usize = 28;
-pub const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 212 (1px divider at 209, pills at 213..237)
-pub const BG_STATS_HEIGHT: usize = BAR_Y;
+pub const BAR_Y: usize = SCREEN_H - BAR_HEIGHT; // 212 (1px divider at 210, pills at 214..237)
 
 pub const PILL_HEIGHT: usize = 24;
 pub const PILL_Y: usize = BAR_Y;
-pub const PILL_X: [usize; 5] = [2, 78, 154, 216, 278];
-pub const PILL_W: [usize; 5] = [74, 74, 60, 60, 40];
-
-pub const LED_X_OFFSET: usize = 8;
-pub const LED_Y_OFFSET: usize = 2;
-pub const LED_WIDTH: usize = SCREEN_W - DSO_INFO_START_COLUMN - LED_X_OFFSET * 2;
-pub const LED_HEIGHT: usize = 15;
+pub const PILL_X: [usize; 5] = [2, 75, 148, 217, 277];
+pub const PILL_W: [usize; 5] = [70, 70, 66, 57, 41];
 
 pub const AUTOCAL_BOX_WIDTH: usize = 200;
 pub const AUTOCAL_BOX_HEIGHT: usize = 80;
 pub const AUTOCAL_BORDER: usize = 10;
-
-pub const MIN_ROW: usize = 0;
-pub const MAX_ROW: usize = 1;
-pub const FREQ_ROW: usize = 2;
-pub const TRIGGER_ROW: usize = 3;
-pub const VOLTAGE_OFFSET_ROW: usize = 4;
-
-// Direct baseline Y coordinates (in pixels) for the right-hand stats column (`y = 0..208`)
-pub const DISPLAY_Y: [usize; 5] = [
-    48,  // MIN_ROW
-    64,  // MAX_ROW
-    105, // FREQ_ROW
-    146, // TRIGGER_ROW
-    186, // VOLTAGE_OFFSET_ROW
-];
-
-pub const HEADER_Y: [usize; 5] = [
-    32,  // MIN_ROW ("MnMx")
-    32,  // MAX_ROW
-    86,  // FREQ_ROW ("Freq")
-    127, // TRIGGER_ROW ("Trigg")
-    168, // VOLTAGE_OFFSET_ROW ("Offset")
-];
 
 // Bottom-bar column indices (1-based, matching `DSODisplay::MODE_TYPE` in `dso_display.h`)
 pub const COL_VOLTAGE: usize = 1;
