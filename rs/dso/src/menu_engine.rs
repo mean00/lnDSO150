@@ -482,35 +482,3 @@ impl MenuEngine {
         }
     }
 }
-
-fn cstr_to_str<'a>(p: *const u8) -> &'a str {
-    if p.is_null() {
-        return "";
-    }
-    unsafe { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_print_entry(onoff: bool, line: i32, text: *const u8) {
-    MenuEngine::print_menu_entry(onoff, line as isize, cstr_to_str(text));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_print_prefix(onoff: bool, line: i32, text: *const u8) {
-    MenuEngine::print_prefix(onoff, line as isize, cstr_to_str(text));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_print_title(text: *const u8) {
-    MenuEngine::print_menu_title(cstr_to_str(text));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_print_back_hint() {
-    MenuEngine::print_back_hint();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_blink(current: i32, text: *const u8) {
-    MenuEngine::blink(current as isize, cstr_to_str(text));
-}

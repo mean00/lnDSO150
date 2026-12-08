@@ -6,7 +6,7 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["show_fps", "font_compression"]
+default = ["show_fps"]
 std = []
 usb = []
 font_2bpp = ["ili9341/font_2bpp"]

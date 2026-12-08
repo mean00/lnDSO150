@@ -61,28 +61,3 @@ impl TestSignal {
         TEST_LARGE.load(Ordering::Relaxed)
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_test_signal_init(pin_signal: u32, pin_amp: u32) {
-    TestSignal::init(pin_signal, pin_amp);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_test_signal_set_frequency(fq: i32) -> bool {
-    TestSignal::set_frequency(fq)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_test_signal_get_frequency() -> i32 {
-    TestSignal::get_frequency()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_test_signal_set_amplitude(pin_amp: u32, large: bool) -> bool {
-    TestSignal::set_amplitude(pin_amp, large)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_test_signal_get_amplitude() -> bool {
-    TestSignal::get_amplitude()
-}

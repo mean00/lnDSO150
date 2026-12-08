@@ -417,33 +417,3 @@ impl SettingMenu {
         }
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_setting_menu_about() {
-    SettingMenu::draw_about();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_setting_menu_fq_text() -> *const u8 {
-    match TestSignal::get_frequency() {
-        100 => c"100 Hz".as_ptr().cast::<u8>(),
-        1000 => c"1 kHz".as_ptr().cast::<u8>(),
-        10000 => c"10 kHz".as_ptr().cast::<u8>(),
-        _ => c"100 kHz".as_ptr().cast::<u8>(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_setting_menu_amp_text() -> *const u8 {
-    if TestSignal::get_amplitude() {
-        c"3.3v".as_ptr().cast::<u8>()
-    } else {
-        c"100mv".as_ptr().cast::<u8>()
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_menu_management(ctrl: *mut core::ffi::c_void) {
-    let _ = ctrl;
-    SettingMenu::run();
-}

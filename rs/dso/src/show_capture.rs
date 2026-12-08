@@ -191,6 +191,7 @@ impl ShowCapture {
         LAST_CAPTURE_MS16.store(time_ms() & 0xffff, Ordering::Relaxed);
     }
 
+    #[inline(never)]
     pub fn show_trigger_state() {
         let now = time_ms() & 0xffff;
         let last = LAST_CAPTURE_MS16.load(Ordering::Relaxed);
@@ -220,24 +221,4 @@ impl ShowCapture {
             }
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_get_voltage_offset() -> f32 {
-    ShowCapture::get_voltage_offset()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_set_voltage_offset(v: f32) {
-    ShowCapture::set_voltage_offset(v);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_show_capture() {
-    ShowCapture::show_capture();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_show_trigger_state() {
-    ShowCapture::show_trigger_state();
 }

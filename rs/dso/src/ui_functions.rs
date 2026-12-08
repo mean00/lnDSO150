@@ -380,6 +380,7 @@ impl UiFunctions {
         Self::redraw_markers_overlay();
     }
 
+    #[inline(never)]
     pub fn process_ui_event() {
         loop {
             let ev = DsoControl::get_q_button_event();
@@ -568,49 +569,4 @@ impl UiFunctions {
             }
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_menu_redraw(on: bool) {
-    UiFunctions::volt_menu_redraw(on);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_menu_incdec(inc: i32) {
-    UiFunctions::volt_menu_incdec(inc);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_offset_redraw(on: bool) {
-    UiFunctions::volt_offset_redraw(on);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_offset_incdec(inc: i32) {
-    UiFunctions::volt_offset_incdec(inc);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_trigger_redraw(on: bool) {
-    UiFunctions::volt_trigger_redraw(on);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_trigger_incdec(inc: i32) {
-    UiFunctions::volt_trigger_incdec(inc);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_trigger_value_redraw(on: bool) {
-    UiFunctions::volt_trigger_value_redraw(on);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_volt_trigger_value_incdec(inc: i32) {
-    UiFunctions::volt_trigger_value_incdec(inc);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_time_redraw(on: bool) {
-    UiFunctions::time_redraw(on);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_time_incdec(inc: i32) {
-    UiFunctions::time_incdec(inc);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_arming_redraw(on: bool) {
-    UiFunctions::arming_redraw(on);
 }

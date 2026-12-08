@@ -102,13 +102,6 @@ fn bottom_line_on(tft: &mut Ili9341<'_>, text: &str) {
 pub struct DsoGfx;
 
 impl DsoGfx {
-    fn cstr_to_str<'a>(p: *const u8) -> &'a str {
-        if p.is_null() {
-            return "";
-        }
-        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_str().unwrap_or("") }
-    }
-
     pub(crate) fn set_small_font_on(tft: &mut Ili9341<'_>) {
         tft.set_font_size(FontFamily::SmallFont);
     }
@@ -185,57 +178,4 @@ impl DsoGfx {
             );
         });
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_set_text_color(fg: i32, bg: i32) {
-    DsoGfx::set_text_color(fg, bg);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_clear(color: i32) {
-    DsoGfx::clear(color);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_clear_body(color: i32) {
-    DsoGfx::clear_body(color);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_new_page(title: *const u8) {
-    DsoGfx::new_page(DsoGfx::cstr_to_str(title));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_print_menu_title(title: *const u8) {
-    DsoGfx::print_menu_title(DsoGfx::cstr_to_str(title));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_subtitle(title: *const u8) {
-    DsoGfx::subtitle(DsoGfx::cstr_to_str(title));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_bottom_line(text: *const u8) {
-    DsoGfx::bottom_line(DsoGfx::cstr_to_str(text));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_center(text: *const u8, y: i32) {
-    DsoGfx::center(DsoGfx::cstr_to_str(text), y);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_markup(text: *const u8) {
-    DsoGfx::markup(DsoGfx::cstr_to_str(text));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_printxy(x: i32, y: i32, text: *const u8) {
-    DsoGfx::printxy(x, y, DsoGfx::cstr_to_str(text));
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_gfx_print_button(
-    x: i32,
-    y: i32,
-    w: i32,
-    text: *const u8,
-    fg: i32,
-    bg: i32,
-    r: i32,
-) {
-    DsoGfx::print_button(x, y, w, DsoGfx::cstr_to_str(text), fg, bg, r);
 }

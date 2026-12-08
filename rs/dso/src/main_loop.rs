@@ -130,20 +130,19 @@ impl MainLoop {
 
         loop {
             let evt = evt_grp.wait_events(0xff, 100);
-            if evt == 0 {
-                ShowCapture::show_trigger_state();
-                continue;
-            }
-
-            if (evt & DSO_EVT_UI) != 0 {
-                UiFunctions::process_ui_event();
-            }
-            if (evt & DSO_EVT_CAPTURE) != 0 {
-                ShowCapture::show_capture();
-            }
-            if (evt & DSO_EVT_COUPLING) != 0 {
-                DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
-                DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
+            if evt != 0 {
+                if (evt & DSO_EVT_UI) != 0 {
+                    UiFunctions::process_ui_event();
+                }
+                if (evt & DSO_EVT_CAPTURE) != 0 {
+                    ShowCapture::show_capture();
+                }
+                if (evt & DSO_EVT_COUPLING) != 0 {
+                    DSODisplay::draw_coupling(DsoControl::get_coupling_state_as_str(), false);
+                    DSOCapture::set_coupling_mode(
+                        DsoControl::get_coupling_state() == DsoCoupling::Ac,
+                    );
+                }
             }
             ShowCapture::show_trigger_state();
         }
@@ -151,27 +150,8 @@ impl MainLoop {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rs_redraw_everything() {
-    MainLoop::redraw_everything();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_control_cb(evt: i32) {
-    MainLoop::control_cb(evt);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn rs_capture_cb() {
     MainLoop::capture_cb();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_main_loop_init() {
-    unsafe {
-        captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
-        displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
-    }
-    let _ = init_evt_group();
 }
 
 #[unsafe(no_mangle)]

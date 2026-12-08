@@ -10,6 +10,7 @@ font_compression = ["dso/font_compression"]
 fnirsi_button = ["dso/fnirsi_button"]
 rotary_full_step = ["dso/rotary_full_step"]
 show_fps = ["dso/show_fps"]
+no_logger = ["rust_esprit/no_logger"]
 
 [dependencies]
 dso = { path = "../dso", default-features = false }
