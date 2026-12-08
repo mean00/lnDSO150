@@ -2,7 +2,6 @@ if(USE_RUST)
   ADD_LIBRARY(captureLib STATIC
                 dso_capture_const.cpp
                 dso_adc_gain.cpp
-                dso_adc_rust.cpp
                 dso_frequency.cpp
                 )
 else()
