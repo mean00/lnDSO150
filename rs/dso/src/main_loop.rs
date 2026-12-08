@@ -18,7 +18,6 @@ use crate::show_capture::ShowCapture;
 use crate::test_signal::TestSignal;
 use crate::ui_functions::UiFunctions;
 
-static mut CAPTURE_BUF_STORAGE: [f32; DISPLAY_WAVEFORM_SAMPLES] = [0.0; DISPLAY_WAVEFORM_SAMPLES];
 static mut DISPLAY_BUF_STORAGE: [u8; DISPLAY_WAVEFORM_SAMPLES] = [0; DISPLAY_WAVEFORM_SAMPLES];
 
 static EVT_GROUP: LateSingleton<EventGroup> = LateSingleton::empty();
@@ -32,9 +31,6 @@ fn init_evt_group() -> &'static EventGroup {
     }
     EVT_GROUP.get()
 }
-
-#[unsafe(no_mangle)]
-pub static mut captureBuffer: *mut f32 = core::ptr::null_mut();
 
 #[unsafe(no_mangle)]
 pub static mut displayData: *mut u8 = core::ptr::null_mut();
@@ -69,15 +65,6 @@ impl MainLoop {
         EVT_GROUP.get().set_events(flag);
     }
 
-    pub fn control_cb(evt: i32) {
-        let flag = match evt {
-            0 => DSO_EVT_UI,
-            1 => DSO_EVT_COUPLING,
-            _ => return,
-        };
-        EVT_GROUP.get().set_events(flag);
-    }
-
     pub fn capture_cb() {
         EVT_GROUP.get().set_events(DSO_EVT_CAPTURE);
     }
@@ -91,7 +78,6 @@ impl MainLoop {
         DSODisplay::clear_screen();
 
         unsafe {
-            captureBuffer = (&raw mut CAPTURE_BUF_STORAGE).cast::<f32>();
             displayData = (&raw mut DISPLAY_BUF_STORAGE).cast::<u8>();
         }
         let evt_grp = init_evt_group();
@@ -106,7 +92,7 @@ impl MainLoop {
 
         // 4. Initialize ADC0 capture on `PA0`, NVM calibration, and default settings (`mainLoop()`)
         let _ = DsoCalibrate::nvm_init();
-        crate::dso_capture::rs_dso_capture_init(Pin::PA0 as u32);
+        DSOCapture::init(Pin::PA0 as u32);
         DSOCapture::init_default_gain_multipliers();
         if !DsoCalibrate::load_calibration_data() {
             let _ = DsoCalibrate::format_nvm();
@@ -120,7 +106,7 @@ impl MainLoop {
 
         Self::redraw_everything();
         UiFunctions::init_ui_event();
-        DSOCapture::set_cb(Some(rs_capture_cb));
+        DSOCapture::set_cb(Some(Self::capture_cb));
         DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
         evt_grp
     }
@@ -147,11 +133,6 @@ impl MainLoop {
             ShowCapture::show_trigger_state();
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_capture_cb() {
-    MainLoop::capture_cb();
 }
 
 #[unsafe(no_mangle)]

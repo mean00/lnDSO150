@@ -90,13 +90,12 @@ impl ShowCapture {
         LAST_SAMPLES.store(n as u32, Ordering::Relaxed);
         LAST_GAIN_Q2_BITS.store(gain_q2.to_bits(), Ordering::Relaxed);
         let mut q2_buf = [0u16; DISPLAY_WAVEFORM_SAMPLES];
-        unsafe {
-            let cap = core::slice::from_raw_parts(DSOCapture::capture_buffer_ptr(), n);
-            let disp_ptr = displayData;
+        DSOCapture::with_capture_buf(n, |cap| {
+            let disp_ptr = unsafe { displayData };
             let mut disp_u8 = if disp_ptr.is_null() {
                 None
             } else {
-                Some(core::slice::from_raw_parts_mut(disp_ptr, n))
+                Some(unsafe { core::slice::from_raw_parts_mut(disp_ptr, n) })
             };
 
             for (i, &src) in cap.iter().enumerate() {
@@ -107,7 +106,7 @@ impl ShowCapture {
                     d8[i] = ((y_q2 - WAVE_Q2_CENTER_BIAS) >> WAVE_Q2_SHIFT) as u8;
                 }
             }
-        }
+        });
         Self::draw_q2_centered(&q2_buf[..], n);
     }
 

@@ -608,22 +608,3 @@ impl DsoControl {
 pub extern "C" fn rs_dso_control_set_input_gain(val: i32) {
     DsoControl::set_input_gain(val);
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_control_amp_code(val: i32) -> u8 {
-    DsoControl::amp_code(val.max(0) as usize)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_control_coupling_from_raw(raw: i32) -> i32 {
-    DsoControl::coupling_from_raw(raw) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_control_coupling_text(c: i32) -> *const u8 {
-    match DsoCoupling::from_i32(c) {
-        DsoCoupling::Gnd => c"GND".as_ptr().cast::<u8>(),
-        DsoCoupling::Dc => c"DC ".as_ptr().cast::<u8>(),
-        DsoCoupling::Ac => c"AC ".as_ptr().cast::<u8>(),
-    }
-}

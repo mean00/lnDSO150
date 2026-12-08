@@ -23,10 +23,13 @@ impl AutoSetup {
     fn sem() -> &'static BinarySemaphore {
         &AUTO_SEM
     }
+    fn on_capture() {
+        Self::sem().give_from_isr();
+    }
     fn start(&mut self) {
         let _ = Self::sem().try_take();
         DSOCapture::stop_capture();
-        DSOCapture::set_cb(Some(rs_auto_setup_cb));
+        DSOCapture::set_cb(Some(Self::on_capture));
         DSODisplay::draw_auto_setup();
         DSOCapture::set_time_base(TimeBase::Ms1);
         set_voltage_offset(0.0);
@@ -142,9 +145,4 @@ pub fn run_auto_setup() {
     setup.start();
     setup.run();
     setup.end();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_auto_setup_cb() {
-    AutoSetup::sem().give_from_isr();
 }

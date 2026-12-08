@@ -3,7 +3,6 @@
 //! Drives `ADC0` + `DMA0` Channel 0 + `TIMER3` Channel 3 (`T3CH3` compare output)
 //! + `TIMER1` (`DelayTimer` post-trigger window) using `esprit` Bluepill HAL crates.
 
-use alloc::boxed::Box;
 use core::ffi::c_void;
 use core::ptr::{null_mut, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -29,7 +28,6 @@ use rust_esprit::rs_rcu_bluepill::{
 };
 
 pub type AdcCb = fn(nb: usize, mid: bool, trigger_location: usize);
-pub type CAdcCb = unsafe extern "C" fn(nb: i32, mid: bool, segment: i32);
 
 const POST_TRIGGER_DELAY_TIMER_IDX: u32 = TIMER_INSTANCE_1;
 const TIMER_CH_COMPARE_PULSE_TICKS: u32 = 1;
@@ -101,13 +99,6 @@ pub struct RustAdcCallbacks {
     pub refine_trigger: fn(state: DsoAdcState, ring: &[u16], cur_idx: usize) -> usize,
 }
 
-#[repr(C)]
-pub struct CAdcCallbacks {
-    pub get_watchdog: Option<unsafe extern "C" fn(DsoAdcState, &mut i32, &mut i32) -> DsoAdcState>,
-    pub lookup: Option<unsafe extern "C" fn(DsoAdcState, *mut u16, i32, &mut i32) -> bool>,
-    pub get_delay_us: Option<unsafe extern "C" fn(i32, i32, i32) -> i32>,
-}
-
 #[inline(always)]
 fn read_reg(reg: &u32) -> u32 {
     unsafe { read_volatile(reg) }
@@ -163,18 +154,6 @@ fn timer_peripheral(timer_idx: u32) -> Option<Peripheral> {
     }
 }
 
-fn prescaler_from_c(div: i32) -> AdcPrescaler {
-    match div {
-        0 => AdcPrescaler::Div2,
-        1 => AdcPrescaler::Div4,
-        2 => AdcPrescaler::Div6,
-        3 => AdcPrescaler::Div8,
-        5 => AdcPrescaler::Div12,
-        7 => AdcPrescaler::Div16,
-        _ => AdcPrescaler::Div2,
-    }
-}
-
 fn set_channel_sample_time(regs: &mut AdcRegisters, ch: u32, smpt: u32) {
     let code = smpt & ADC_SAMPT_MASK;
     if ch < ADC_SAMPT0_CHANNELS {
@@ -205,8 +184,6 @@ pub struct RsDsoAdc {
     vcc_mv: f32,
     rust_cbs: Option<&'static RustAdcCallbacks>,
     rust_done_cb: Option<AdcCb>,
-    c_cbs: Option<&'static CAdcCallbacks>,
-    c_done_cb: Option<CAdcCb>,
 }
 
 impl RsDsoAdc {
@@ -244,8 +221,6 @@ impl RsDsoAdc {
             vcc_mv,
             rust_cbs: None,
             rust_done_cb: None,
-            c_cbs: None,
-            c_done_cb: None,
         }
     }
 
@@ -635,21 +610,12 @@ impl RsDsoAdc {
     fn notify_done(&self, mid: bool, trigger_loc: usize) {
         if let Some(cb) = self.rust_done_cb {
             cb(self.nb_samples, mid, trigger_loc);
-        } else if let Some(c_cb) = self.c_done_cb {
-            unsafe { c_cb(self.nb_samples as i32, mid, trigger_loc as i32) };
         }
     }
 
     fn query_init_watchdog(&self, last_sample: u16) -> (DsoAdcState, u16, u16) {
         if let Some(cbs) = self.rust_cbs {
             (cbs.init_watchdog)(last_sample)
-        } else if let Some(c_cbs) = self.c_cbs
-            && let Some(get_wd) = c_cbs.get_watchdog
-        {
-            let mut mn = 0i32;
-            let mut mx = 0i32;
-            let next = unsafe { get_wd(DsoAdcState::PreFill, &mut mn, &mut mx) };
-            (next, mn.clamp(0, 4095) as u16, mx.clamp(0, 4095) as u16)
         } else {
             (DsoAdcState::ArmedRising, 0, 4094)
         }
@@ -663,13 +629,6 @@ impl RsDsoAdc {
     ) -> (DsoAdcState, u16, u16) {
         if let Some(cbs) = self.rust_cbs {
             (cbs.arm_watchdog)(state, prev_sample, last_sample)
-        } else if let Some(c_cbs) = self.c_cbs
-            && let Some(get_wd) = c_cbs.get_watchdog
-        {
-            let mut mn = 0i32;
-            let mut mx = 0i32;
-            let next = unsafe { get_wd(state, &mut mn, &mut mx) };
-            (next, mn.clamp(0, 4095) as u16, mx.clamp(0, 4095) as u16)
         } else {
             (DsoAdcState::ArmedRising, 0, 4094)
         }
@@ -804,110 +763,5 @@ unsafe extern "C" fn dma_prefill_done_cb(half: bool, cookie: *mut c_void) {
 unsafe extern "C" fn delay_timer_cb(cookie: *mut c_void) {
     if let Some(adc) = unsafe { cookie_as_adc_mut(cookie) } {
         adc.finish_triggered_capture();
-    }
-}
-
-// --- C FFI compatibility shims (`capture/dso_adc_rust.cpp`) ---
-
-#[inline]
-unsafe fn ptr_as_adc_mut(ptr: *mut c_void) -> Option<&'static mut RsDsoAdc> {
-    unsafe { cookie_as_adc_mut(ptr) }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_adc_create(instance: i32, timer: i32, channel: i32) -> *mut c_void {
-    Box::into_raw(Box::new(RsDsoAdc::new(
-        instance.max(0) as u32,
-        timer.max(0) as u32,
-        channel.max(0) as u32,
-    )))
-    .cast::<c_void>()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_destroy(ptr: *mut c_void) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(ptr.cast::<RsDsoAdc>())) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_set_callbacks(ptr: *mut c_void, cb: *const c_void) -> bool {
-    let Some(adc) = (unsafe { ptr_as_adc_mut(ptr) }) else {
-        return false;
-    };
-    adc.c_cbs = if cb.is_null() {
-        None
-    } else {
-        Some(unsafe { &*cb.cast::<CAdcCallbacks>() })
-    };
-    true
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_set_cb(ptr: *mut c_void, cb: Option<CAdcCb>) {
-    if let Some(adc) = unsafe { ptr_as_adc_mut(ptr) } {
-        adc.c_done_cb = cb;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_set_source(
-    ptr: *mut c_void,
-    fq: i32,
-    pin: u32,
-    divider: i32,
-    cycles: i32,
-    oversampling_log2: i32,
-) -> bool {
-    let Some(adc) = (unsafe { ptr_as_adc_mut(ptr) }) else {
-        return false;
-    };
-    adc.configure_source(
-        fq.max(0) as u32,
-        pin,
-        prescaler_from_c(divider),
-        cycles.max(0) as u32,
-        oversampling_log2.max(0) as u32,
-        oversampling_log2 > 0,
-    )
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_start_dma_transfer(
-    ptr: *mut c_void,
-    n: i32,
-    output: *mut u16,
-) -> bool {
-    if output.is_null() || n <= 0 {
-        return false;
-    }
-    let Some(adc) = (unsafe { ptr_as_adc_mut(ptr) }) else {
-        return false;
-    };
-    let slice = unsafe { core::slice::from_raw_parts_mut(output, n as usize) };
-    adc.start_dma_slice(slice)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_start_triggered_dma(
-    ptr: *mut c_void,
-    n: i32,
-    output: *mut u16,
-) -> bool {
-    if output.is_null() || n <= 0 {
-        return false;
-    }
-    let Some(adc) = (unsafe { ptr_as_adc_mut(ptr) }) else {
-        return false;
-    };
-    let slice = unsafe { core::slice::from_raw_parts_mut(output, n as usize) };
-    adc.start_triggered_slice(slice)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rs_dso_adc_stop_capture(ptr: *mut c_void) {
-    if let Some(adc) = unsafe { ptr_as_adc_mut(ptr) } {
-        adc.stop_capture();
     }
 }

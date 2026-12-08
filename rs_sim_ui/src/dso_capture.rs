@@ -328,8 +328,9 @@ impl DSOCapture {
         }
     }
 
-    pub fn capture_buffer_ptr() -> *const f32 {
-        SIM_CAPTURE_BUF.as_slice().as_ptr()
+    pub fn with_capture_buf<R>(n: usize, f: impl FnOnce(&[f32]) -> R) -> R {
+        let len = n.min(SIM_SAMPLES);
+        f(&SIM_CAPTURE_BUF.as_slice()[..len])
     }
 
     pub fn get_data(out_min: &mut f32, out_max: &mut f32) -> i32 {

@@ -7,7 +7,7 @@ use rust_esprit::rs_rcu_bluepill::{AdcPrescaler, Peripheral, get_clock};
 
 use crate::dso_adc::{DsoAdcState, RsDsoAdc, RustAdcCallbacks};
 
-pub type CaptureCb = unsafe extern "C" fn();
+pub type CaptureCb = fn();
 
 pub use crate::dso_capture_const::*;
 const NUM_PING_PONG_BUFFERS: usize = 2;
@@ -295,26 +295,16 @@ unsafe extern "C" {
     fn cpp_get_calibration_table(dc0_ac1: i32) -> *mut u16;
 
     static raw_multipliers: [f32; NB_GAIN_RANGES + 1];
-
-    static mut captureBuffer: *mut f32;
 }
 
 static mut INTERNAL_ADC_BUF_STORAGE: [[u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS] =
     [[0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS];
 
-/// Kept exported for C++ link compatibility (`capture/dso_frequency.cpp`).
-#[unsafe(no_mangle)]
-pub static mut internalAdcBuffer: *mut u16 =
-    (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
-
-#[unsafe(export_name = "_ZN10DSOCapture3_nbE")]
-pub static mut DSO_CAPTURE_NB: i32 = DISPLAY_WAVEFORM_SAMPLES as i32;
-
-#[unsafe(export_name = "_ZN10DSOCapture15currentTimeBaseE")]
-pub static mut DSO_CAPTURE_TIME_BASE: i32 = TimeBase::Ms1 as i32;
-
-#[unsafe(export_name = "_ZN10DSOCapture17_couplingModeIsACE")]
-pub static mut DSO_CAPTURE_COUPLING_AC: bool = false;
+static CAPTURE_BUF: ConstSingleton<[f32; DISPLAY_WAVEFORM_SAMPLES]> =
+    ConstSingleton::new([0.0; DISPLAY_WAVEFORM_SAMPLES]);
+static CAPTURE_NB: AtomicI32 = AtomicI32::new(DISPLAY_WAVEFORM_SAMPLES as i32);
+static CAPTURE_TIME_BASE: AtomicI32 = AtomicI32::new(TimeBase::Ms1 as i32);
+static CAPTURE_COUPLING_AC: AtomicBool = AtomicBool::new(false);
 
 static CURRENT_VOLTAGE_RANGE: AtomicI32 = AtomicI32::new(VoltageRange::V1 as i32);
 static TRIGGER_MODE: AtomicI32 = AtomicI32::new(TriggerMode::Run as i32);
@@ -352,16 +342,6 @@ fn internal_adc_buf_mut(idx: usize) -> &'static mut [u16; DSO_CAPTURE_INTERNAL_B
 fn internal_adc_buf(idx: usize) -> &'static [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
     let slot = idx & (NUM_PING_PONG_BUFFERS - 1);
     unsafe { &(&*(&raw const INTERNAL_ADC_BUF_STORAGE))[slot] }
-}
-
-#[inline(always)]
-fn capture_output_slice_mut(len: usize) -> Option<&'static mut [f32]> {
-    let ptr = unsafe { captureBuffer };
-    if ptr.is_null() {
-        None
-    } else {
-        Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
-    }
 }
 
 fn is_gd32_vendor() -> bool {
@@ -437,7 +417,7 @@ fn apply_time_base_to_adc(tb: TimeBase, pin: u32) {
 fn adc_capture_done_cb(_nb: usize, _mid: bool, seg: usize) {
     let dma_idx = DMA_BUF_IDX.load(Ordering::Relaxed);
     let was_triggered = DMA_WAS_TRIGGERED.load(Ordering::Relaxed);
-    let tb_raw = unsafe { DSO_CAPTURE_TIME_BASE };
+    let tb_raw = CAPTURE_TIME_BASE.load(Ordering::Relaxed);
 
     READY_BUF_IDX.store(dma_idx, Ordering::Release);
     READY_TRIG_LOC.store(seg as i32, Ordering::Release);
@@ -448,7 +428,7 @@ fn adc_capture_done_cb(_nb: usize, _mid: bool, seg: usize) {
     let ptr = CAPTURE_CB.load(Ordering::Acquire);
     if !ptr.is_null() {
         let cb: CaptureCb = unsafe { core::mem::transmute::<*mut (), CaptureCb>(ptr) };
-        unsafe { cb() };
+        cb();
     }
 }
 
@@ -579,7 +559,7 @@ fn ready_ring_start(nb: usize, was_triggered: bool, trig_loc: i32) -> usize {
 
 #[inline]
 fn current_adc_offset() -> i32 {
-    let is_ac = i32::from(unsafe { DSO_CAPTURE_COUPLING_AC });
+    let is_ac = i32::from(CAPTURE_COUPLING_AC.load(Ordering::Relaxed));
     let offset = unsafe { cpp_get_offset(is_ac) };
     if offset == 0 {
         ADC_NOMINAL_MID_OFFSET
@@ -610,35 +590,27 @@ fn refresh_trigger_adc() {
     TRIGGER_ADC.store(volt_to_adc_value(v), Ordering::Release);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_capture_init(pin: u32) {
-    rs_dso_capture_initialize(pin);
-}
-
-#[unsafe(export_name = "_ZN10DSOCapture10initializeE5lnPin")]
-pub extern "C" fn rs_dso_capture_initialize(pin: u32) {
-    CAPTURE_PIN.store(pin, Ordering::Relaxed);
-    unsafe {
-        internalAdcBuffer = (&raw mut INTERNAL_ADC_BUF_STORAGE).cast::<u16>();
-        let _ = cpp_pre_compute_multiplier();
-    }
-    compute_time_adc_table();
-
-    let adc = RsDsoAdc::new(ADC0_INSTANCE, TIMER_ADC_ID, TIMER_ADC_CHANNEL);
-    VCC_MV_BITS.store(adc.vcc_mv().to_bits(), Ordering::Relaxed);
-    RUST_ADC.init(adc);
-
-    RUST_ADC.try_with(|adc| {
-        adc.set_rust_callbacks(&ADC_CAPTURE_CBS);
-        adc.set_rust_done_cb(Some(adc_capture_done_cb));
-    });
-    apply_time_base_to_adc(TimeBase::Ms1, pin);
-    refresh_trigger_adc();
-}
-
 pub struct DSOCapture;
 
 impl DSOCapture {
+    pub fn init(pin: u32) {
+        CAPTURE_PIN.store(pin, Ordering::Relaxed);
+        unsafe {
+            let _ = cpp_pre_compute_multiplier();
+        }
+        compute_time_adc_table();
+
+        let adc = RsDsoAdc::new(ADC0_INSTANCE, TIMER_ADC_ID, TIMER_ADC_CHANNEL);
+        VCC_MV_BITS.store(adc.vcc_mv().to_bits(), Ordering::Relaxed);
+        RUST_ADC.init(adc);
+
+        RUST_ADC.try_with(|adc| {
+            adc.set_rust_callbacks(&ADC_CAPTURE_CBS);
+            adc.set_rust_done_cb(Some(adc_capture_done_cb));
+        });
+        apply_time_base_to_adc(TimeBase::Ms1, pin);
+        refresh_trigger_adc();
+    }
     /// Precompute input gain multipliers from `DSOInputGain` resistor dividers.
     pub fn init_default_gain_multipliers() {
         unsafe {
@@ -649,9 +621,7 @@ impl DSOCapture {
 
     pub fn start_capture(samples: i32) {
         let nb = samples.clamp(1, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
-        unsafe {
-            DSO_CAPTURE_NB = nb as i32;
-        }
+        CAPTURE_NB.store(nb as i32, Ordering::Relaxed);
         RUST_ADC.try_with(|adc| {
             match Self::state() {
                 CaptureState::Running | CaptureState::Done => adc.stop_capture(),
@@ -683,16 +653,13 @@ impl DSOCapture {
     }
 
     pub fn set_time_base(tb: TimeBase) {
-        unsafe {
-            DSO_CAPTURE_TIME_BASE = tb as i32;
-        }
+        CAPTURE_TIME_BASE.store(tb as i32, Ordering::Relaxed);
         let pin = CAPTURE_PIN.load(Ordering::Relaxed);
         apply_time_base_to_adc(tb, pin);
     }
 
     pub fn get_time_base() -> TimeBase {
-        let raw = unsafe { DSO_CAPTURE_TIME_BASE };
-        TimeBase::from_i32(raw).unwrap_or(TimeBase::Ms1)
+        TimeBase::from_i32(CAPTURE_TIME_BASE.load(Ordering::Relaxed)).unwrap_or(TimeBase::Ms1)
     }
 
     pub fn get_time_base_as_text() -> &'static str {
@@ -739,7 +706,9 @@ impl DSOCapture {
     }
 
     pub fn get_data(out_min: &mut f32, out_max: &mut f32) -> i32 {
-        let nb = (unsafe { DSO_CAPTURE_NB }).clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
+        let nb = CAPTURE_NB
+            .load(Ordering::Relaxed)
+            .clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
         if nb == 0 {
             *out_min = 0.0;
             *out_max = 0.0;
@@ -755,32 +724,31 @@ impl DSOCapture {
         let start = ready_ring_start(nb, was_triggered, trig);
 
         let adc_buf = internal_adc_buf(ready_idx);
-        let mut out_buf = capture_output_slice_mut(nb);
         let mut mmin = ADC_MAX_COUNTS;
         let mut mmax = ADC_MIN_COUNTS;
 
-        for i in 0..nb {
-            let idx = wrap_ring_idx(start + i);
-            let adc = adc_buf[idx] as i32;
-            if adc < mmin {
-                mmin = adc;
+        CAPTURE_BUF.with(|dst| {
+            for i in 0..nb {
+                let idx = wrap_ring_idx(start + i);
+                let adc = adc_buf[idx] as i32;
+                if adc < mmin {
+                    mmin = adc;
+                }
+                if adc > mmax {
+                    mmax = adc;
+                }
+                dst[i] = ((adc - offset) as f32) * multiplier;
             }
-            if adc > mmax {
-                mmax = adc;
-            }
-            let v = ((adc - offset) as f32) * multiplier;
-            if let Some(dst) = out_buf.as_deref_mut() {
-                dst[i] = v;
-            }
-        }
+        });
 
         *out_min = ((mmin - offset) as f32) * multiplier;
         *out_max = ((mmax - offset) as f32) * multiplier;
         nb as i32
     }
 
-    pub fn capture_buffer_ptr() -> *const f32 {
-        unsafe { captureBuffer }
+    pub fn with_capture_buf<R>(n: usize, f: impl FnOnce(&[f32]) -> R) -> R {
+        let len = n.min(DISPLAY_WAVEFORM_SAMPLES);
+        CAPTURE_BUF.with(|buf| f(&buf[..len]))
     }
 
     pub fn get_max_voltage_value() -> f32 {
@@ -792,7 +760,9 @@ impl DSOCapture {
     }
 
     pub fn compute_frequency() -> i32 {
-        let nb = (unsafe { DSO_CAPTURE_NB }).clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
+        let nb = CAPTURE_NB
+            .load(Ordering::Relaxed)
+            .clamp(0, DISPLAY_WAVEFORM_SAMPLES as i32) as usize;
         if nb < 2 {
             return 0;
         }
@@ -908,9 +878,7 @@ impl DSOCapture {
     }
 
     pub fn set_coupling_mode(is_ac: bool) {
-        unsafe {
-            DSO_CAPTURE_COUPLING_AC = is_ac;
-        }
+        CAPTURE_COUPLING_AC.store(is_ac, Ordering::Relaxed);
         refresh_trigger_adc();
     }
 
