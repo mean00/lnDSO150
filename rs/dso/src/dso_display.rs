@@ -27,13 +27,6 @@ use crate::dso_tft::with_tft;
 
 pub struct DSODisplay;
 
-pub const WAVE_Q2_SHIFT: u32 = 2;
-pub const WAVE_Q2_SUBPIXELS: i32 = 1 << WAVE_Q2_SHIFT;
-pub const WAVE_Q2_CENTER_BIAS: i32 = WAVE_Q2_SUBPIXELS / 2;
-pub const WAVE_Q2_MIN: i32 = WAVE_Q2_CENTER_BIAS;
-pub const WAVE_Q2_MAX: i32 =
-    ((DSO_WAVEFORM_HEIGHT as i32 - 1) * WAVE_Q2_SUBPIXELS) + WAVE_Q2_CENTER_BIAS;
-
 /// `CASET (5B) + RASET (5B) + RAMWR (1B) = 11B`, so merging across <= 5 gap pixels (`10B`) saves bus bytes.
 const SPAN_MERGE_MAX_GAP_PX: usize = 5;
 /// Sub-pixel noise deadband (`±2` `Q8.2` units = `±0.5 px`) suppressing 1–2 LSB ADC shimmer.

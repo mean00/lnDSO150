@@ -39,6 +39,13 @@ pub const WAVE_W_STATS: usize = 240;
 pub const DSO_WAVEFORM_WIDTH: usize = WAVE_W_FULL;
 pub const DSO_WAVEFORM_HEIGHT: usize = 200;
 pub const DSO_WAVEFORM_OFFSET: usize = 8;
+
+pub const WAVE_Q2_SHIFT: u32 = 2;
+pub const WAVE_Q2_SUBPIXELS: i32 = 1 << WAVE_Q2_SHIFT;
+pub const WAVE_Q2_CENTER_BIAS: i32 = WAVE_Q2_SUBPIXELS / 2;
+pub const WAVE_Q2_MIN: i32 = WAVE_Q2_CENTER_BIAS;
+pub const WAVE_Q2_MAX: i32 =
+    ((DSO_WAVEFORM_HEIGHT as i32 - 1) * WAVE_Q2_SUBPIXELS) + WAVE_Q2_CENTER_BIAS;
 pub const SCALE_STEP: usize = 20;
 pub const C_Y: usize = 10;
 

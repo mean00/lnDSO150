@@ -5,12 +5,11 @@ use rust_esprit::time_ms;
 
 use crate::capture_state::{ArmingMode, DsoCaptureState};
 use crate::dso_capture::{DISPLAY_WAVEFORM_SAMPLES, DSOCapture, TriggerMode};
-use crate::dso_display::{
-    DSODisplay, WAVE_Q2_CENTER_BIAS, WAVE_Q2_MAX, WAVE_Q2_MIN, WAVE_Q2_SHIFT, WAVE_Q2_SUBPIXELS,
-};
+use crate::dso_display::DSODisplay;
 use crate::dso_display_const::{
     BG_MAIN, DSO_WAVEFORM_HEIGHT, STATUS_AMBER, STATUS_GREEN, STATUS_RED, TEXT_PRIMARY,
-    TRIG_LINE_CYAN,
+    TRIG_LINE_CYAN, WAVE_Q2_CENTER_BIAS, WAVE_Q2_MAX, WAVE_Q2_MIN, WAVE_Q2_SHIFT,
+    WAVE_Q2_SUBPIXELS,
 };
 
 static LAST_REFRESH_MS: AtomicU32 = AtomicU32::new(0);
