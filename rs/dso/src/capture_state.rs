@@ -43,8 +43,17 @@ impl DsoCaptureState {
 
     pub fn capture_processed() {
         match Self::get_arming_mode() {
-            ArmingMode::Multi => DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32),
-            ArmingMode::Single => DSOCapture::stop_capture(),
+            ArmingMode::Multi => {
+                if Self::is_capturing() {
+                    DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
+                } else {
+                    DSOCapture::stop_capture();
+                }
+            }
+            ArmingMode::Single => {
+                CAPTURING.store(false, Ordering::Relaxed);
+                DSOCapture::stop_capture();
+            }
             ArmingMode::Invalid => {}
         }
     }
@@ -63,8 +72,7 @@ impl DsoCaptureState {
 
     pub fn user_press() {
         match Self::get_arming_mode() {
-            ArmingMode::Multi => Self::toggle_state(),
-            ArmingMode::Single => Self::start_capture(),
+            ArmingMode::Multi | ArmingMode::Single => Self::toggle_state(),
             ArmingMode::Invalid => {}
         }
     }
