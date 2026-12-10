@@ -278,24 +278,7 @@ const TIME_FQ: [i32; NB_TIME_BASES] = [
     fq_us(50_000),
 ];
 
-unsafe extern "C" {
-    #[link_name = "_ZN12DSOInputGain12setGainRangeENS_14InputGainRangeE"]
-    fn cpp_set_gain_range(range: i32) -> bool;
-
-    #[link_name = "_ZN12DSOInputGain9getOffsetEi"]
-    fn cpp_get_offset(dc0_ac1: i32) -> i32;
-
-    #[link_name = "_ZN12DSOInputGain13getMultiplierEv"]
-    fn cpp_get_multiplier() -> f32;
-
-    #[link_name = "_ZN12DSOInputGain20preComputeMultiplierEv"]
-    fn cpp_pre_compute_multiplier() -> bool;
-
-    #[link_name = "_ZN12DSOInputGain19getCalibrationTableEi"]
-    fn cpp_get_calibration_table(dc0_ac1: i32) -> *mut u16;
-
-    static raw_multipliers: [f32; NB_GAIN_RANGES + 1];
-}
+use crate::dso_adc_gain;
 
 static mut INTERNAL_ADC_BUF_STORAGE: [[u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS] =
     [[0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS];
@@ -560,7 +543,7 @@ fn ready_ring_start(nb: usize, was_triggered: bool, trig_loc: i32) -> usize {
 #[inline]
 fn current_adc_offset() -> i32 {
     let is_ac = i32::from(CAPTURE_COUPLING_AC.load(Ordering::Relaxed));
-    let offset = unsafe { cpp_get_offset(is_ac) };
+    let offset = dso_adc_gain::get_offset(is_ac);
     if offset == 0 {
         ADC_NOMINAL_MID_OFFSET
     } else {
@@ -570,7 +553,7 @@ fn current_adc_offset() -> i32 {
 
 #[inline]
 fn effective_multiplier() -> f32 {
-    let raw_mul = unsafe { cpp_get_multiplier() };
+    let raw_mul = dso_adc_gain::get_multiplier();
     let vcc_mv = f32::from_bits(VCC_MV_BITS.load(Ordering::Relaxed));
     let vref_mul = f32::from_bits(VREF_ADC_MUL_BITS.load(Ordering::Relaxed));
     raw_mul * (vcc_mv * vref_mul / MV_TO_ADC_SCALE_DENOM)
@@ -595,9 +578,7 @@ pub struct DSOCapture;
 impl DSOCapture {
     pub fn init(pin: u32) {
         CAPTURE_PIN.store(pin, Ordering::Relaxed);
-        unsafe {
-            let _ = cpp_pre_compute_multiplier();
-        }
+        dso_adc_gain::pre_compute_multiplier();
         compute_time_adc_table();
 
         let adc = RsDsoAdc::new(ADC0_INSTANCE, TIMER_ADC_ID, TIMER_ADC_CHANNEL);
@@ -613,9 +594,7 @@ impl DSOCapture {
     }
     /// Precompute input gain multipliers from `DSOInputGain` resistor dividers.
     pub fn init_default_gain_multipliers() {
-        unsafe {
-            let _ = cpp_pre_compute_multiplier();
-        }
+        dso_adc_gain::pre_compute_multiplier();
         refresh_trigger_adc();
     }
 
@@ -680,7 +659,7 @@ impl DSOCapture {
 
     pub fn set_voltage_range(range: VoltageRange) -> bool {
         CURRENT_VOLTAGE_RANGE.store(range as i32, Ordering::Release);
-        let ok = unsafe { cpp_set_gain_range(range.gain_range()) };
+        let ok = dso_adc_gain::set_gain_range(range.gain_range());
         refresh_trigger_adc();
         ok
     }
@@ -896,25 +875,20 @@ impl DSOCapture {
     }
 
     pub fn set_gain_range(range: i32) -> bool {
-        unsafe { cpp_set_gain_range(range) }
+        dso_adc_gain::set_gain_range(range)
     }
 
     pub fn get_gain_offset(dc0_ac1: i32) -> i32 {
-        unsafe { cpp_get_offset(dc0_ac1) }
+        dso_adc_gain::get_offset(dc0_ac1)
     }
 
     pub fn get_raw_multiplier(range: usize) -> f32 {
-        if range <= NB_GAIN_RANGES {
-            unsafe { raw_multipliers[range] }
-        } else {
-            0.0
-        }
+        dso_adc_gain::get_raw_multiplier(range)
     }
 
-    /// Returns a mutable reference to the C++ `DSOInputGain` calibration table (`0` = DC, `1` = AC).
+    /// Returns a mutable reference to the `dso_adc_gain` calibration table (`0` = DC, `1` = AC).
     pub fn calibration_table_mut(dc0_ac1: i32) -> &'static mut [u16; NB_GAIN_RANGES] {
-        let ptr = unsafe { cpp_get_calibration_table(dc0_ac1) };
-        unsafe { &mut *ptr.cast::<[u16; NB_GAIN_RANGES]>() }
+        dso_adc_gain::calibration_table_mut(dc0_ac1)
     }
 
     /// Reads `out.len()` polling ADC samples from the configured capture pin.

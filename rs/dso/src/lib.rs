@@ -7,6 +7,7 @@ pub mod auto_setup;
 pub mod calibrate;
 pub mod capture_state;
 pub mod dso_adc;
+pub mod dso_adc_gain;
 pub mod dso_capture;
 pub mod dso_capture_const;
 pub mod dso_control;

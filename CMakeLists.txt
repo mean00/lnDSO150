@@ -29,7 +29,7 @@ OPTION(USE_SMALLFOOTPRINT       "Build for 64k flash targets"                   
 OPTION(USE_FNIRSI_BUTTON        "Use FNIRSI button layout"                          FALSE)
 OPTION(SIMPLER_ILI9341_2BPP_SUPPORT "Use grey colors"                               FALSE)
 OPTION(SIMPLER_ILI9341_FONT_COMPRESSION  "Use font compression"                     FALSE )
-OPTION(USE_RUST                  "Use rust "                                        TRUE )
+set(USE_RUST TRUE CACHE INTERNAL "Use rust")
 OPTION(USE_SHOW_FPS              "Display live FPS above coupling pill"             TRUE )
 
 set(LN_USB_NB_CDC  1 CACHE INTERNAL "")
@@ -101,13 +101,10 @@ enable_language(C CXX ASM) # this is important too!
 #
 #
 include_directories(${CMAKE_SOURCE_DIR})
-include_directories(${CMAKE_SOURCE_DIR}/include)
 
 set(LN_INITIAL_STACK_SIZE 1600 CACHE INTERNAL "")
 set(LN_INITIAL_TASK_PRIORITY 4 CACHE INTERNAL "")
-if(USE_RUST)
-  set(LN_ENABLE_RUST TRUE)
-endif()
+set(LN_ENABLE_RUST TRUE)
 
 add_subdirectory(${ESPRIT_ROOT})
 
@@ -175,15 +172,11 @@ target_link_libraries( simplerILI9341 PRIVATE esprit_dev)
 include_directories(externals/simplerILI9341/cpp)
 #target_link_libraries(simplerILI9341  PRIVATE esprit)
 #
-include_directories(capture)
+
 USE_LIBRARY(NeVerMind)
 
-add_subdirectory(assets)
 add_subdirectory(src)
-if(USE_RUST)
-  add_subdirectory(rs)
-endif()
-add_subdirectory(capture)
+add_subdirectory(rs)
 #add_subdirectory(testFunc)
 #
 if(LN_ENABLE_USBD)
@@ -208,15 +201,12 @@ endif()
 # Build
 #____________________
 GENERATE_GD32_FIRMWARE(lnDSO)
-target_link_libraries( lnDSO  PRIVATE captureLib )
 target_link_libraries( lnDSO  PRIVATE sourceLib )
-if(USE_RUST)
-  target_link_libraries( lnDSO  PRIVATE dso_wrapper )
-endif()
+target_link_libraries( lnDSO  PRIVATE dso_wrapper )
 if(LN_ENABLE_USBD)
   target_link_libraries( lnDSO  PRIVATE nanopb)
 endif()
-target_link_libraries( lnDSO  PRIVATE simplerILI9341 ${DSO_EXTRA_LIB} assets ${FP_LIB} )
+target_link_libraries( lnDSO  PRIVATE simplerILI9341 ${DSO_EXTRA_LIB} ${FP_LIB} )
 
 HASH_GD32_FIRMWARE(lnDSO)
 # Build

@@ -603,8 +603,3 @@ impl DsoControl {
         }
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_dso_control_set_input_gain(val: i32) {
-    DsoControl::set_input_gain(val);
-}
