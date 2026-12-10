@@ -12,9 +12,13 @@ use crate::dso_display_const::{
     WAVE_Q2_SUBPIXELS,
 };
 
+const STATUS_INVALID: u8 = u8::MAX;
+const READOUT_REFRESH_MS: u32 = 100;
+const TRIGGER_LED_WINDOW_MS: u32 = 50;
+
 static LAST_REFRESH_MS: AtomicU32 = AtomicU32::new(0);
 static LAST_CAPTURE_MS16: AtomicU32 = AtomicU32::new(0);
-static LAST_STATUS_KIND: AtomicU8 = AtomicU8::new(255);
+static LAST_STATUS_KIND: AtomicU8 = AtomicU8::new(STATUS_INVALID);
 static VOLTAGE_OFFSET_BITS: AtomicU32 = AtomicU32::new(0);
 static LAST_V_MID_BITS: AtomicU32 = AtomicU32::new(0);
 static LAST_V_MIN_BITS: AtomicU32 = AtomicU32::new(0);
@@ -82,7 +86,7 @@ impl ShowCapture {
     }
 
     pub fn invalidate_status_badge() {
-        LAST_STATUS_KIND.store(255, Ordering::Relaxed);
+        LAST_STATUS_KIND.store(STATUS_INVALID, Ordering::Relaxed);
     }
 
     fn convert_and_draw(nb: i32, offset: f32, gain_q2: f32) {
@@ -111,8 +115,8 @@ impl ShowCapture {
     }
 
     pub fn show_capture() {
-        let front_untriggered =
-            DSOCapture::get_trigger_mode() != TriggerMode::Run && !DSOCapture::last_capture_triggered();
+        let front_untriggered = DSOCapture::get_trigger_mode() != TriggerMode::Run
+            && !DSOCapture::last_capture_triggered();
         let is_single = DsoCaptureState::get_arming_mode() == ArmingMode::Single;
 
         // 1. Kick off next capture into the alternate ping-pong ADC buffer immediately
@@ -136,7 +140,7 @@ impl ShowCapture {
             now = 0;
         }
         let is_single = DsoCaptureState::get_arming_mode() == ArmingMode::Single;
-        let refresh_readouts = is_single || now > last.saturating_add(100);
+        let refresh_readouts = is_single || now > last.saturating_add(READOUT_REFRESH_MS);
 
         // 2. Unwrap ready ping-pong ADC buffer & compute frequency in // with active DMA
         let fq_opt = if refresh_readouts {
@@ -198,7 +202,7 @@ impl ShowCapture {
         } else {
             now - last
         };
-        let triggered = elapsed < 50 && DSOCapture::last_capture_triggered();
+        let triggered = elapsed < TRIGGER_LED_WINDOW_MS && DSOCapture::last_capture_triggered();
         let is_single = DsoCaptureState::get_arming_mode() == ArmingMode::Single;
         let kind: u8 = if !DsoCaptureState::is_capturing() {
             0 // HOLD

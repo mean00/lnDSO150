@@ -137,7 +137,11 @@ fn fmt_volt_delta(v1_rel: usize, v2_rel: usize, out: &mut [u8; 32]) -> &str {
     let mut pos = 0usize;
     let mut tmp = [0u8; 24];
     push_bytes(out, &mut pos, b"dV: ");
-    push_bytes(out, &mut pos, fmt_float_02_2(dv, 2, "V", &mut tmp).as_bytes());
+    push_bytes(
+        out,
+        &mut pos,
+        fmt_float_02_2(dv, 2, "V", &mut tmp).as_bytes(),
+    );
     core::str::from_utf8(&out[..pos]).unwrap_or("")
 }
 
@@ -152,7 +156,6 @@ impl UiFunctions {
         match DsoCaptureState::get_arming_mode() {
             ArmingMode::Single => "Sing",
             ArmingMode::Multi => "Mult",
-            ArmingMode::Invalid => "???",
         }
     }
 
@@ -380,6 +383,18 @@ impl UiFunctions {
         Self::redraw_markers_overlay();
     }
 
+    fn long_press_action(action: impl FnOnce()) {
+        Self::exit_markers_if_active();
+        DSOCapture::stop_capture();
+        action();
+        ACTIVE_TILE.with(|t| *t = TileMode::None);
+        ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
+        DSODisplay::set_wave_width(WAVE_W_FULL);
+        MainLoop::redraw_everything();
+        Self::init_ui_event();
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
+    }
+
     #[inline(never)]
     pub fn process_ui_event() {
         loop {
@@ -483,28 +498,8 @@ impl UiFunctions {
                     Self::redraw_bottom_pills();
                 }
                 EVENT_LONG_PRESS => match key {
-                    DsoButton::Rotary => {
-                        Self::exit_markers_if_active();
-                        DSOCapture::stop_capture();
-                        SettingMenu::run();
-                        ACTIVE_TILE.with(|t| *t = TileMode::None);
-                        ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
-                        DSODisplay::set_wave_width(WAVE_W_FULL);
-                        MainLoop::redraw_everything();
-                        Self::init_ui_event();
-                        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
-                    }
-                    DsoButton::Voltage => {
-                        Self::exit_markers_if_active();
-                        DSOCapture::stop_capture();
-                        run_auto_setup();
-                        ACTIVE_TILE.with(|t| *t = TileMode::None);
-                        ROTARY_TARGET.with(|r| *r = RotaryTarget::VoltRange);
-                        DSODisplay::set_wave_width(WAVE_W_FULL);
-                        MainLoop::redraw_everything();
-                        Self::init_ui_event();
-                        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
-                    }
+                    DsoButton::Rotary => Self::long_press_action(SettingMenu::run),
+                    DsoButton::Voltage => Self::long_press_action(run_auto_setup),
                     DsoButton::Time => {
                         Self::volt_trigger_value_redraw(false);
                         ShowCapture::set_voltage_offset(0.0);
@@ -543,7 +538,11 @@ impl UiFunctions {
         if incdec != 0 {
             let marker_mode = MARKERS.with(|m| m.mode);
             if marker_mode != MarkerMode::Off {
-                let step = if incdec.abs() >= 2 { incdec * 3 } else { incdec };
+                let step = if incdec.abs() >= 2 {
+                    incdec * 3
+                } else {
+                    incdec
+                };
                 MARKERS.with(|m| match m.mode {
                     MarkerMode::Time => {
                         let idx = m.active_idx;
@@ -552,7 +551,8 @@ impl UiFunctions {
                     }
                     MarkerMode::Volt => {
                         let idx = m.active_idx;
-                        let next = (m.v_px[idx] as i32 - step).clamp(18, (DSO_WAVEFORM_HEIGHT - 22) as i32);
+                        let next = (m.v_px[idx] as i32 - step)
+                            .clamp(18, (DSO_WAVEFORM_HEIGHT - 22) as i32);
                         m.v_px[idx] = next as usize;
                     }
                     MarkerMode::Off => {}

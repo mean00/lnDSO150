@@ -265,9 +265,7 @@ fn row_right_value(action: MenuAction) -> Option<&'static str> {
             Some(SettingMenu::test_signal_fq_text())
         }
         MenuAction::Sub(PageId::Amplitude) => Some(SettingMenu::test_signal_amp_text()),
-        MenuAction::Sub(PageId::Control) => {
-            Some(if DsoControl::inverted() { "CCW" } else { "CW" })
-        }
+        MenuAction::Sub(PageId::Control) => Some(if DsoControl::inverted() { "CCW" } else { "CW" }),
         _ => None,
     }
 }

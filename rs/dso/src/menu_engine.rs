@@ -215,9 +215,14 @@ impl MenuEngine {
             if !breadcrumb.is_empty() {
                 tft.set_font_size(FontFamily::SmallFont);
                 tft.set_text_color(TEXT_MUTED, BG_BAR);
-                title_right_limit =
-                    print_right_clamped(tft, SCREEN_W - MENU_PAD_X, MENU_BREADCRUMB_Y, breadcrumb, 110)
-                        .saturating_sub(8);
+                title_right_limit = print_right_clamped(
+                    tft,
+                    SCREEN_W - MENU_PAD_X,
+                    MENU_BREADCRUMB_Y,
+                    breadcrumb,
+                    110,
+                )
+                .saturating_sub(8);
             }
 
             tft.set_font_size(FontFamily::MediumFont);
@@ -248,10 +253,6 @@ impl MenuEngine {
                 BG_BAR,
             );
         });
-    }
-
-    pub fn print_back_hint() {
-        Self::print_footer();
     }
 
     pub fn clear_footer() {
@@ -352,13 +353,15 @@ impl MenuEngine {
             if chevron {
                 tft.set_font_size(FontFamily::SmallFont);
                 tft.set_text_color(if selected { TEXT_PRIMARY } else { TEXT_MUTED }, bg);
-                right_bound = print_right_clamped(tft, right_bound, small_y, ">", 16).saturating_sub(8);
+                right_bound =
+                    print_right_clamped(tft, right_bound, small_y, ">", 16).saturating_sub(8);
             }
 
             if let Some(val) = right_value {
                 tft.set_font_size(FontFamily::SmallFont);
                 tft.set_text_color(if selected { TEXT_PRIMARY } else { TEXT_MUTED }, bg);
-                right_bound = print_right_clamped(tft, right_bound, small_y, val, 110).saturating_sub(8);
+                right_bound =
+                    print_right_clamped(tft, right_bound, small_y, val, 110).saturating_sub(8);
             }
 
             if active {
@@ -376,21 +379,29 @@ impl MenuEngine {
                 );
                 tft.set_font_size(FontFamily::SmallFont);
                 tft.set_text_color(STATUS_GREEN, bg);
-                right_bound = print_right_clamped(
-                    tft,
-                    dot_x.saturating_sub(6),
-                    small_y,
-                    "Active",
-                    64,
-                )
-                .saturating_sub(8);
+                right_bound =
+                    print_right_clamped(tft, dot_x.saturating_sub(6), small_y, "Active", 64)
+                        .saturating_sub(8);
             }
 
             let label_x = MENU_ROW_X + MENU_ROW_TEXT_PAD;
             let max_label_w = right_bound.saturating_sub(label_x + 4);
             tft.set_font_size(FontFamily::MediumFont);
-            tft.set_text_color(if selected { TEXT_PRIMARY } else { TEXT_BAR_INACTIVE }, bg);
-            print_clamped(tft, label_x, y + MENU_ROW_LABEL_OFFSET_Y, label, max_label_w);
+            tft.set_text_color(
+                if selected {
+                    TEXT_PRIMARY
+                } else {
+                    TEXT_BAR_INACTIVE
+                },
+                bg,
+            );
+            print_clamped(
+                tft,
+                label_x,
+                y + MENU_ROW_LABEL_OFFSET_Y,
+                label,
+                max_label_w,
+            );
         });
     }
 

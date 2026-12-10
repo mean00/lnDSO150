@@ -23,8 +23,8 @@ use rs_gpio_bluepill::{Mode, Pin};
 use rs_rtos::TaskStorage;
 use rust_esprit::{delay_ms, rs_exti_bluepill};
 
-use crate::port_arbiter::PortArbiter;
 pub use crate::dso_control_const::*;
+use crate::port_arbiter::PortArbiter;
 
 const TICK_MS: u32 = 10;
 const LONG_PRESS_THRESHOLD: i32 = (1000 / TICK_MS) as i32; // 100 ticks = 1 s
@@ -58,17 +58,18 @@ pub enum DsoButton {
 }
 
 impl DsoButton {
+    pub const ALL: [Self; 7] = [
+        Self::Up,
+        Self::Down,
+        Self::Rotary,
+        Self::Voltage,
+        Self::Time,
+        Self::Trigger,
+        Self::Ok,
+    ];
+
     pub fn from_index(idx: usize) -> Option<Self> {
-        match idx {
-            0 => Some(Self::Up),
-            1 => Some(Self::Down),
-            2 => Some(Self::Rotary),
-            3 => Some(Self::Voltage),
-            4 => Some(Self::Time),
-            5 => Some(Self::Trigger),
-            6 => Some(Self::Ok),
-            _ => None,
-        }
+        Self::ALL.get(idx).copied()
     }
 }
 
@@ -95,12 +96,13 @@ pub enum DsoCoupling {
 }
 
 impl DsoCoupling {
+    pub const ALL: [Self; 3] = [Self::Gnd, Self::Dc, Self::Ac];
+
     pub fn from_i32(v: i32) -> Self {
-        match v {
-            0 => Self::Gnd,
-            1 => Self::Dc,
-            _ => Self::Ac,
-        }
+        usize::try_from(v)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(Self::Ac)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -527,7 +529,11 @@ impl DsoControl {
     /// Return `0` if no button event is queued, otherwise `(event << 16) + button_idx`.
     pub fn get_q_button_event() -> i32 {
         BUTTONS.with(|buttons| {
-            for (i, b) in buttons.iter().enumerate().take((DsoButton::Ok as usize) + 1) {
+            for (i, b) in buttons
+                .iter()
+                .enumerate()
+                .take((DsoButton::Ok as usize) + 1)
+            {
                 let evt = b.events.swap(0, Ordering::AcqRel);
                 if evt != 0 {
                     return (evt << 16) + (i as i32);

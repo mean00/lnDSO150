@@ -8,7 +8,6 @@ use core::sync::atomic::{AtomicBool, Ordering};
 pub enum ArmingMode {
     Single = 0,
     Multi = 1,
-    Invalid = 2,
 }
 //state.store(CatState::Alive, Ordering::Relaxed);
 
@@ -54,7 +53,6 @@ impl DsoCaptureState {
                 CAPTURING.store(false, Ordering::Relaxed);
                 DSOCapture::stop_capture();
             }
-            ArmingMode::Invalid => {}
         }
     }
 
@@ -71,9 +69,6 @@ impl DsoCaptureState {
     }
 
     pub fn user_press() {
-        match Self::get_arming_mode() {
-            ArmingMode::Multi | ArmingMode::Single => Self::toggle_state(),
-            ArmingMode::Invalid => {}
-        }
+        Self::toggle_state();
     }
 }

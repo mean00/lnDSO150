@@ -64,17 +64,17 @@ pub enum TriggerMode {
 }
 
 impl TriggerMode {
+    pub const ALL: [Self; 4] = [Self::Rising, Self::Falling, Self::Both, Self::Run];
+
     pub fn from_i32(v: i32) -> Self {
-        match v {
-            0 => Self::Rising,
-            1 => Self::Falling,
-            2 => Self::Both,
-            _ => Self::Run,
-        }
+        usize::try_from(v)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(Self::Run)
     }
 
     pub fn step(self, inc: i32) -> Self {
-        Self::from_i32((self as i32 + inc).rem_euclid(4))
+        Self::from_i32((self as i32 + inc).rem_euclid(Self::ALL.len() as i32))
     }
 
     pub fn as_text(self) -> &'static str {
@@ -105,25 +105,27 @@ pub enum TimeBase {
 }
 
 impl TimeBase {
+    pub const ALL: [Self; 12] = [
+        Self::Us10,
+        Self::Us20,
+        Self::Us50,
+        Self::Us100,
+        Self::Us200,
+        Self::Us500,
+        Self::Ms1,
+        Self::Ms2,
+        Self::Ms5,
+        Self::Ms10,
+        Self::Ms20,
+        Self::Ms50,
+    ];
     pub const MIN: Self = Self::Us10;
     pub const MAX: Self = Self::Ms50;
 
     pub fn from_i32(v: i32) -> Option<Self> {
-        match v {
-            0 => Some(Self::Us10),
-            1 => Some(Self::Us20),
-            2 => Some(Self::Us50),
-            3 => Some(Self::Us100),
-            4 => Some(Self::Us200),
-            5 => Some(Self::Us500),
-            6 => Some(Self::Ms1),
-            7 => Some(Self::Ms2),
-            8 => Some(Self::Ms5),
-            9 => Some(Self::Ms10),
-            10 => Some(Self::Ms20),
-            11 => Some(Self::Ms50),
-            _ => None,
-        }
+        usize::try_from(v)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
     }
 
     pub fn next(self) -> Option<Self> {
@@ -131,7 +133,7 @@ impl TimeBase {
     }
 
     pub fn step(self, inc: i32) -> Self {
-        let count = Self::MAX as i32 + 1;
+        let count = Self::ALL.len() as i32;
         Self::from_i32((self as i32 + inc).rem_euclid(count)).unwrap_or(self)
     }
 
@@ -165,23 +167,25 @@ pub enum VoltageRange {
 }
 
 impl VoltageRange {
+    pub const ALL: [Self; 11] = [
+        Self::Gnd,
+        Self::Mv5,
+        Self::Mv10,
+        Self::Mv20,
+        Self::Mv50,
+        Self::Mv100,
+        Self::Mv200,
+        Self::Mv500,
+        Self::V1,
+        Self::V2,
+        Self::V5,
+    ];
     pub const MAX: Self = Self::V5;
 
     pub fn from_i32(v: i32) -> Option<Self> {
-        match v {
-            0 => Some(Self::Gnd),
-            1 => Some(Self::Mv5),
-            2 => Some(Self::Mv10),
-            3 => Some(Self::Mv20),
-            4 => Some(Self::Mv50),
-            5 => Some(Self::Mv100),
-            6 => Some(Self::Mv200),
-            7 => Some(Self::Mv500),
-            8 => Some(Self::V1),
-            9 => Some(Self::V2),
-            10 => Some(Self::V5),
-            _ => None,
-        }
+        usize::try_from(v)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
     }
 
     pub fn next(self) -> Option<Self> {
@@ -280,8 +284,8 @@ const TIME_FQ: [i32; NB_TIME_BASES] = [
 
 use crate::dso_adc_gain;
 
-static mut INTERNAL_ADC_BUF_STORAGE: [[u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS] =
-    [[0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS];
+static mut INTERNAL_ADC_BUF_STORAGE: [[u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE];
+    NUM_PING_PONG_BUFFERS] = [[0; DSO_CAPTURE_INTERNAL_BUFFER_SIZE]; NUM_PING_PONG_BUFFERS];
 
 static CAPTURE_BUF: ConstSingleton<[f32; DISPLAY_WAVEFORM_SAMPLES]> =
     ConstSingleton::new([0.0; DISPLAY_WAVEFORM_SAMPLES]);
@@ -608,7 +612,8 @@ impl DSOCapture {
             }
             adc.set_rust_done_cb(Some(adc_capture_done_cb));
 
-            let next_idx = (READY_BUF_IDX.load(Ordering::Acquire) ^ 1) & (NUM_PING_PONG_BUFFERS - 1);
+            let next_idx =
+                (READY_BUF_IDX.load(Ordering::Acquire) ^ 1) & (NUM_PING_PONG_BUFFERS - 1);
             let mode = Self::get_trigger_mode();
             DMA_BUF_IDX.store(next_idx, Ordering::Release);
             DMA_WAS_TRIGGERED.store(mode != TriggerMode::Run, Ordering::Release);
@@ -748,7 +753,8 @@ impl DSOCapture {
         let ready_idx = READY_BUF_IDX.load(Ordering::Acquire);
         let was_triggered = READY_WAS_TRIGGERED.load(Ordering::Acquire);
         let trig = READY_TRIG_LOC.load(Ordering::Acquire);
-        let tb = TimeBase::from_i32(READY_TIME_BASE.load(Ordering::Acquire)).unwrap_or(TimeBase::Ms1);
+        let tb =
+            TimeBase::from_i32(READY_TIME_BASE.load(Ordering::Acquire)).unwrap_or(TimeBase::Ms1);
 
         let start = ready_ring_start(nb, was_triggered, trig);
         let ring = internal_adc_buf(ready_idx);

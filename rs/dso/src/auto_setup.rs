@@ -35,21 +35,25 @@ impl AutoSetup {
         set_voltage_offset(0.0);
         DSOCapture::set_trigger_mode(TriggerMode::Run);
     }
+    fn capture_once() {
+        let _ = Self::sem().try_take();
+        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
+        Self::sem().take();
+    }
     fn run(&mut self) -> bool {
-        if !self.auto_setup_voltage() {
-            return false;
-        }
-        DSODisplay::draw_auto_setup_step(1);
-        if !self.auto_setup_frequency() {
-            return false;
-        }
-        DSODisplay::draw_auto_setup_step(2);
-        if !self.auto_setup_voltage() {
-            return false;
-        }
-        DSODisplay::draw_auto_setup_step(3);
-        self.auto_trigger();
-        return true;
+        self.auto_setup_voltage()
+            && {
+                DSODisplay::draw_auto_setup_step(1);
+                self.auto_setup_frequency()
+            }
+            && {
+                DSODisplay::draw_auto_setup_step(2);
+                self.auto_setup_voltage()
+            }
+            && {
+                DSODisplay::draw_auto_setup_step(3);
+                self.auto_trigger()
+            }
     }
     fn end(&self) {
         DSOCapture::stop_capture(); // should be in drop
@@ -62,9 +66,7 @@ impl AutoSetup {
         DSOCapture::set_voltage_range(voltage);
 
         loop {
-            let _ = Self::sem().try_take();
-            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
-            Self::sem().take();
+            Self::capture_once();
 
             let (_x_min, x_max) = DSOCapture::get_data_minmax();
             let x_max_abs = x_max.abs();
@@ -97,9 +99,7 @@ impl AutoSetup {
         DSOCapture::set_time_base(tb);
 
         loop {
-            let _ = Self::sem().try_take();
-            DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
-            Self::sem().take();
+            Self::capture_once();
             let fq = DSOCapture::compute_frequency();
             if fq > 30 {
                 let qfq = DSOCapture::time_base_to_frequency(tb);
@@ -121,9 +121,7 @@ impl AutoSetup {
     }
 
     fn auto_trigger(&mut self) -> bool {
-        let _ = Self::sem().try_take();
-        DSOCapture::start_capture(DISPLAY_WAVEFORM_SAMPLES as i32);
-        Self::sem().take();
+        Self::capture_once();
 
         let (x_min, x_max) = DSOCapture::get_data_minmax();
 

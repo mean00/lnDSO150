@@ -8,7 +8,9 @@
 use rust_esprit::{EventGroup, LateSingleton, Pin};
 
 use crate::calibrate::DsoCalibrate;
-use crate::dso_capture::{DISPLAY_WAVEFORM_SAMPLES, DSOCapture, TimeBase, TriggerMode, VoltageRange};
+use crate::dso_capture::{
+    DISPLAY_WAVEFORM_SAMPLES, DSOCapture, TimeBase, TriggerMode, VoltageRange,
+};
 use crate::dso_control::{DsoControl, DsoCoupling, DsoEvent};
 use crate::dso_display::DSODisplay;
 use crate::dso_gfx::DsoGfx;
@@ -40,6 +42,11 @@ const DSO_EVT_CAPTURE: u32 = 1 << 1;
 const DSO_EVT_COUPLING: u32 = 1 << 2;
 #[cfg(feature = "usb")]
 const DSO_EVT_USB: u32 = 1 << 3;
+#[cfg(feature = "usb")]
+const DSO_EVT_ALL: u32 = DSO_EVT_UI | DSO_EVT_CAPTURE | DSO_EVT_COUPLING | DSO_EVT_USB;
+#[cfg(not(feature = "usb"))]
+const DSO_EVT_ALL: u32 = DSO_EVT_UI | DSO_EVT_CAPTURE | DSO_EVT_COUPLING;
+const POLL_TIMEOUT_MS: i32 = 100;
 
 pub struct MainLoop;
 
@@ -115,7 +122,7 @@ impl MainLoop {
         let evt_grp = Self::init();
 
         loop {
-            let evt = evt_grp.wait_events(0xff, 100);
+            let evt = evt_grp.wait_events(DSO_EVT_ALL, POLL_TIMEOUT_MS);
             if evt != 0 {
                 if (evt & DSO_EVT_UI) != 0 {
                     UiFunctions::process_ui_event();

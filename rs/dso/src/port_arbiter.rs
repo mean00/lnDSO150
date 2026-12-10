@@ -36,7 +36,12 @@ fn unlock() {
 #[inline(always)]
 fn wait_a_bit() {
     unsafe {
-        core::arch::asm!("nop", "nop", "nop", options(nomem, nostack, preserves_flags));
+        core::arch::asm!(
+            "nop",
+            "nop",
+            "nop",
+            options(nomem, nostack, preserves_flags)
+        );
     }
 }
 

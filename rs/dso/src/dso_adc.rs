@@ -95,7 +95,8 @@ pub enum DsoAdcState {
 
 pub struct RustAdcCallbacks {
     pub init_watchdog: fn(last_sample: u16) -> (DsoAdcState, u16, u16),
-    pub arm_watchdog: fn(state: DsoAdcState, prev_sample: u16, last_sample: u16) -> (DsoAdcState, u16, u16),
+    pub arm_watchdog:
+        fn(state: DsoAdcState, prev_sample: u16, last_sample: u16) -> (DsoAdcState, u16, u16),
     pub refine_trigger: fn(state: DsoAdcState, ring: &[u16], cur_idx: usize) -> usize,
 }
 
@@ -262,8 +263,7 @@ impl RsDsoAdc {
         write_reg(&mut regs.rsq0, 0);
         write_reg(&mut regs.rsq2, ADC_VREFINT_CHANNEL);
 
-        let base_ctl1 =
-            ADC_CTL1_TSVREN | ADC_CTL1_ETSRC_SWSTART | ADC_CTL1_ETERC | ADC_CTL1_ADCON;
+        let base_ctl1 = ADC_CTL1_TSVREN | ADC_CTL1_ETSRC_SWSTART | ADC_CTL1_ETERC | ADC_CTL1_ADCON;
         write_reg(&mut regs.ctl1, base_ctl1);
         spin_nops(ADC_VREF_STAB_NOPS);
 
@@ -392,7 +392,9 @@ impl RsDsoAdc {
 
         // Power down ADCON while reconfiguring ETSRC, oversampling, divider, and SAMPT.
         let mut ctl1 = read_reg(&regs.ctl1) & !(ADC_CTL1_ADCON | ADC_CTL1_DMA | ADC_CTL1_CTN);
-        ctl1 = (ctl1 & !ADC_CTL1_ETSRC_MASK) | etsrc_for(self.timer_idx, self.timer_channel) | ADC_CTL1_ETERC;
+        ctl1 = (ctl1 & !ADC_CTL1_ETSRC_MASK)
+            | etsrc_for(self.timer_idx, self.timer_channel)
+            | ADC_CTL1_ETERC;
         write_reg(&mut regs.ctl1, ctl1);
 
         let mut ctl0 = read_reg(&regs.ctl0);

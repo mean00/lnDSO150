@@ -40,7 +40,13 @@ fn clear_on(tft: &mut Ili9341<'_>, color: u16) {
 }
 
 fn clear_body_on(tft: &mut Ili9341<'_>, color: u16) {
-    tft.square(color, 0, FONT_SIZE_Y as usize, 320, 240 - FONT_SIZE_Y as usize);
+    tft.square(
+        color,
+        0,
+        FONT_SIZE_Y as usize,
+        320,
+        240 - FONT_SIZE_Y as usize,
+    );
 }
 
 fn printxy_on(tft: &mut Ili9341<'_>, x: isize, y: isize, text: &str) {
@@ -65,7 +71,13 @@ fn print_button_on(
     _r: u16,
 ) {
     let (px, py) = char_to_pix(x, y);
-    tft.square(bg, px, py.saturating_sub(FONT_SIZE_Y as usize), w, FONT_SIZE_Y as usize);
+    tft.square(
+        bg,
+        px,
+        py.saturating_sub(FONT_SIZE_Y as usize),
+        w,
+        FONT_SIZE_Y as usize,
+    );
     tft.set_text_color(fg, bg);
     tft.print(px + 4, py, text);
     tft.set_text_color(ILI_WHITE, ILI_BLACK);

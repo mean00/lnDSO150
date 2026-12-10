@@ -372,8 +372,7 @@ impl DSODisplay {
 
                         let yp = new_prev;
                         let yc = new_cur;
-                        let unchanged =
-                            st.prev_valid && (yp == old_prev) && (yc == old_cur);
+                        let unchanged = st.prev_valid && (yp == old_prev) && (yc == old_cur);
                         old_prev = old_cur;
                         new_prev = new_cur;
 
@@ -498,13 +497,7 @@ impl DSODisplay {
         let y_rel = y_abs - DSO_WAVEFORM_OFFSET;
         with_tft(|tft| {
             if draw {
-                Self::draw_dashed_hline_on(
-                    tft,
-                    y_rel,
-                    1,
-                    wave_w.saturating_sub(1),
-                    TRIG_LINE_CYAN,
-                );
+                Self::draw_dashed_hline_on(tft, y_rel, 1, wave_w.saturating_sub(1), TRIG_LINE_CYAN);
             } else {
                 Self::restore_grid_hline_on(tft, y_rel, 0, wave_w);
                 DISPLAY.with(|st| st.prev_valid = false);
@@ -750,11 +743,7 @@ impl DSODisplay {
 
             let mut buf = [0u8; 24];
             let lvl_str = fmt_pretty_volt(level_v, &mut buf);
-            let rows = [
-                ("Mode", mode_str),
-                ("Level", lvl_str),
-                ("Arm", arming_str),
-            ];
+            let rows = [("Mode", mode_str), ("Level", lvl_str), ("Arm", arming_str)];
             for (i, (lbl, val)) in rows.iter().enumerate() {
                 let ry = 38 + i * 46;
                 let active = i == focused_row;
@@ -776,7 +765,13 @@ impl DSODisplay {
         });
     }
 
-    fn draw_dashed_vline_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, y_rel_end: usize, color: u16) {
+    fn draw_dashed_vline_on(
+        tft: &mut Ili9341<'_>,
+        x: usize,
+        y_rel_start: usize,
+        y_rel_end: usize,
+        color: u16,
+    ) {
         let mut y = y_rel_start;
         while y < y_rel_end {
             let len = 3.min(y_rel_end - y);
@@ -785,7 +780,13 @@ impl DSODisplay {
         }
     }
 
-    fn draw_dashed_hline_on(tft: &mut Ili9341<'_>, y_rel: usize, x_start: usize, x_end: usize, color: u16) {
+    fn draw_dashed_hline_on(
+        tft: &mut Ili9341<'_>,
+        y_rel: usize,
+        x_start: usize,
+        x_end: usize,
+        color: u16,
+    ) {
         let y = y_rel + DSO_WAVEFORM_OFFSET;
         let mut x = x_start;
         while x < x_end {
@@ -795,7 +796,12 @@ impl DSODisplay {
         }
     }
 
-    fn restore_grid_vline_on(tft: &mut Ili9341<'_>, x: usize, y_rel_start: usize, y_rel_end: usize) {
+    fn restore_grid_vline_on(
+        tft: &mut Ili9341<'_>,
+        x: usize,
+        y_rel_start: usize,
+        y_rel_end: usize,
+    ) {
         let len = y_rel_end.saturating_sub(y_rel_start);
         if len == 0 {
             return;
@@ -823,7 +829,13 @@ impl DSODisplay {
         });
     }
 
-    fn restore_grid_rect_on(tft: &mut Ili9341<'_>, x_start: usize, y_rel_start: usize, w: usize, h: usize) {
+    fn restore_grid_rect_on(
+        tft: &mut Ili9341<'_>,
+        x_start: usize,
+        y_rel_start: usize,
+        w: usize,
+        h: usize,
+    ) {
         for dy in 0..h {
             Self::restore_grid_hline_on(tft, y_rel_start + dy, x_start, x_start + w);
         }
@@ -849,12 +861,16 @@ impl DSODisplay {
             LINE_SCRATCH.with(|scratch| {
                 for j in xs..xe {
                     let p_top = st.prev_pos[j] as usize;
-                    let p_len = (st.prev_size[j] as usize).min(DSO_WAVEFORM_HEIGHT.saturating_sub(p_top));
+                    let p_len =
+                        (st.prev_size[j] as usize).min(DSO_WAVEFORM_HEIGHT.saturating_sub(p_top));
                     if p_len == 0 || p_top + p_len <= y_rel_min || p_top >= y_rel_max {
                         continue;
                     }
-                    let (y_top, new_len, clipped) =
-                        compute_column_levels(st.filt_y_q2[j - 1], st.filt_y_q2[j], &mut st.col_levels);
+                    let (y_top, new_len, clipped) = compute_column_levels(
+                        st.filt_y_q2[j - 1],
+                        st.filt_y_q2[j],
+                        &mut st.col_levels,
+                    );
                     let lut = if clipped { &RED_LUT } else { &YELLOW_LUT };
                     for (k, slot) in scratch.iter_mut().enumerate().take(new_len) {
                         let bg = grid_bg_kind(j, y_top + k, wave_w);
@@ -894,7 +910,8 @@ impl DSODisplay {
         let (need_full, text_changed) = MARKER_CACHE.with(|c| {
             let full = !c.banner_drawn || c.mode != mode || c.banner_touched;
             let bytes = text.as_bytes();
-            let chg = c.last_banner_len != bytes.len() || &c.last_banner[..c.last_banner_len] != bytes;
+            let chg =
+                c.last_banner_len != bytes.len() || &c.last_banner[..c.last_banner_len] != bytes;
             (full, chg)
         });
 
@@ -910,7 +927,9 @@ impl DSODisplay {
         tft.set_font_size(FontFamily::SmallFont);
         tft.set_text_color(TEXT_PRIMARY, CURSOR_BG);
         let tw = tft.string_length(text) + text.len().saturating_sub(1);
-        let tx = (bx + bw.saturating_sub(tw) / 2).saturating_sub(4).max(bx + 2);
+        let tx = (bx + bw.saturating_sub(tw) / 2)
+            .saturating_sub(4)
+            .max(bx + 2);
         tft.print(tx, by + 16, text);
         if need_full {
             tft.hline(bx, by, bw, PILL_CURSOR);
@@ -950,9 +969,9 @@ impl DSODisplay {
         Self::invalidate_marker_cache();
     }
 
-    pub fn draw_time_cursors(
-        t1: usize,
-        t2: usize,
+    fn draw_pair_cursors(
+        axis: bool, // false = Time (vertical), true = Volt (horizontal)
+        new_pos: [usize; 2],
         active_idx: usize,
         delta_text: &str,
         after_wave: bool,
@@ -962,79 +981,136 @@ impl DSODisplay {
         const BADGE_Y_REL: usize = 3;
         const Y_TOP: usize = 19;
         const Y_BOT: usize = DSO_WAVEFORM_HEIGHT - 23;
+        const BADGE_X: usize = 2;
+        const X_START: usize = 28;
+        const X_END: usize = DSO_WAVEFORM_WIDTH - 2;
 
-        let badge_x = |tx: usize| tx.saturating_sub(BADGE_W / 2).min(DSO_WAVEFORM_WIDTH - BADGE_W);
-        let new_pos = [t1, t2];
+        let mode: u8 = if axis { 2 } else { 1 };
+        let labels = if axis { ["V1", "V2"] } else { ["T1", "T2"] };
+        let cols = [CURSOR_1, CURSOR_2];
 
-        let (was_valid, prev_pos) = MARKER_CACHE.with(|c| (c.valid && c.mode == 1, c.pos));
+        let badge_pos = |p: usize| -> (usize, usize) {
+            if axis {
+                (
+                    BADGE_X,
+                    p.saturating_sub(BADGE_H / 2)
+                        .clamp(1, DSO_WAVEFORM_HEIGHT - 21 - BADGE_H),
+                )
+            } else {
+                (
+                    p.saturating_sub(BADGE_W / 2)
+                        .min(DSO_WAVEFORM_WIDTH - BADGE_W),
+                    BADGE_Y_REL,
+                )
+            }
+        };
+
+        let clear_rect = |p: usize| -> (usize, usize, usize, usize) {
+            let (bx, by) = badge_pos(p);
+            if axis {
+                (
+                    BADGE_X,
+                    (BADGE_X + BADGE_W + 4).min(DSO_WAVEFORM_WIDTH),
+                    by.saturating_sub(4),
+                    (by + BADGE_H + 1).min(DSO_WAVEFORM_HEIGHT),
+                )
+            } else {
+                (
+                    bx,
+                    (bx + BADGE_W + 4).min(DSO_WAVEFORM_WIDTH),
+                    0,
+                    BADGE_Y_REL + BADGE_H + 1,
+                )
+            }
+        };
+
+        let draw_line = |tft: &mut Ili9341<'_>, p: usize, col: u16| {
+            if axis {
+                Self::draw_dashed_hline_on(tft, p, X_START, X_END, col);
+            } else {
+                Self::draw_dashed_vline_on(tft, p, Y_TOP, Y_BOT, col);
+            }
+        };
+
+        let draw_badges = |tft: &mut Ili9341<'_>| {
+            for idx in 0..2 {
+                let (bx, by_rel) = badge_pos(new_pos[idx]);
+                Self::draw_cursor_badge_on(
+                    tft,
+                    bx,
+                    DSO_WAVEFORM_OFFSET + by_rel,
+                    cols[idx],
+                    idx == active_idx,
+                    labels[idx],
+                );
+            }
+        };
+
+        let (was_valid, prev_pos) = MARKER_CACHE.with(|c| (c.valid && c.mode == mode, c.pos));
 
         with_tft(|tft| {
             if !after_wave && was_valid {
                 if prev_pos == new_pos {
-                    for (idx, (tx, col, lbl)) in [(t1, CURSOR_1, "T1"), (t2, CURSOR_2, "T2")].iter().enumerate() {
-                        Self::draw_cursor_badge_on(
-                            tft,
-                            badge_x(*tx),
-                            DSO_WAVEFORM_OFFSET + BADGE_Y_REL,
-                            *col,
-                            idx == active_idx,
-                            lbl,
-                        );
-                    }
+                    draw_badges(tft);
                     return;
                 }
 
                 let mut moved = [false; 2];
+                let mut clear_rects = [(0usize, 0usize, 0usize, 0usize); 2];
                 for i in 0..2 {
                     if prev_pos[i] != new_pos[i] {
                         moved[i] = true;
-                        let old_x = prev_pos[i];
-                        let old_bx = badge_x(old_x);
-                        let clear_x_end = (old_bx + BADGE_W + 4).min(DSO_WAVEFORM_WIDTH);
-                        let clear_y_start = 0usize;
-                        let clear_y_end = BADGE_Y_REL + BADGE_H + 1;
-                        Self::restore_grid_vline_on(tft, old_x, Y_TOP, Y_BOT);
-                        Self::restore_grid_rect_on(
-                            tft,
-                            old_bx,
-                            clear_y_start,
-                            clear_x_end - old_bx,
-                            clear_y_end - clear_y_start,
-                        );
-                        Self::repair_waveform_columns_on(tft, old_x, old_x + 1, Y_TOP, Y_BOT);
-                        Self::repair_waveform_columns_on(tft, old_bx, clear_x_end, clear_y_start, clear_y_end);
+                        let old_p = prev_pos[i];
+                        let (x0, x1, y0, y1) = clear_rect(old_p);
+                        clear_rects[i] = (x0, x1, y0, y1);
+                        if axis {
+                            Self::restore_grid_hline_on(tft, old_p, X_START, X_END);
+                            Self::restore_grid_rect_on(tft, x0, y0, x1 - x0, y1 - y0);
+                            Self::repair_waveform_columns_on(tft, X_START, X_END, old_p, old_p + 1);
+                        } else {
+                            Self::restore_grid_vline_on(tft, old_p, Y_TOP, Y_BOT);
+                            Self::restore_grid_rect_on(tft, x0, y0, x1 - x0, y1 - y0);
+                            Self::repair_waveform_columns_on(tft, old_p, old_p + 1, Y_TOP, Y_BOT);
+                        }
+                        Self::repair_waveform_columns_on(tft, x0, x1, y0, y1);
                     }
                 }
-                for (i, (nx, col)) in [(t1, CURSOR_1), (t2, CURSOR_2)].iter().enumerate() {
-                    let other_bx = badge_x(prev_pos[1 - i]);
-                    let overlapped = moved[1 - i] && (*nx >= other_bx && *nx < other_bx + BADGE_W);
+                for i in 0..2 {
+                    let np = new_pos[i];
+                    let (ox0, _, oy0, oy1) = clear_rects[1 - i];
+                    let overlapped = if axis {
+                        (moved[1 - i] && np >= oy0 && np < oy1) || prev_pos[1 - i] == np
+                    } else {
+                        moved[1 - i] && np >= ox0 && np < ox0 + BADGE_W
+                    };
                     if moved[i] || overlapped {
-                        Self::draw_dashed_vline_on(tft, *nx, Y_TOP, Y_BOT, *col);
+                        draw_line(tft, np, cols[i]);
                     }
                 }
             } else {
-                Self::draw_dashed_vline_on(tft, t1, Y_TOP, Y_BOT, CURSOR_1);
-                Self::draw_dashed_vline_on(tft, t2, Y_TOP, Y_BOT, CURSOR_2);
+                draw_line(tft, new_pos[0], cols[0]);
+                draw_line(tft, new_pos[1], cols[1]);
             }
 
-            for (idx, (tx, col, lbl)) in [(t1, CURSOR_1, "T1"), (t2, CURSOR_2, "T2")].iter().enumerate() {
-                Self::draw_cursor_badge_on(
-                    tft,
-                    badge_x(*tx),
-                    DSO_WAVEFORM_OFFSET + BADGE_Y_REL,
-                    *col,
-                    idx == active_idx,
-                    lbl,
-                );
-            }
-            Self::draw_delta_banner_cached_on(tft, 1, delta_text);
+            draw_badges(tft);
+            Self::draw_delta_banner_cached_on(tft, mode, delta_text);
         });
 
         MARKER_CACHE.with(|c| {
             c.valid = true;
-            c.mode = 1;
+            c.mode = mode;
             c.pos = new_pos;
         });
+    }
+
+    pub fn draw_time_cursors(
+        t1: usize,
+        t2: usize,
+        active_idx: usize,
+        delta_text: &str,
+        after_wave: bool,
+    ) {
+        Self::draw_pair_cursors(false, [t1, t2], active_idx, delta_text, after_wave);
     }
 
     pub fn draw_volt_cursors(
@@ -1044,86 +1120,7 @@ impl DSODisplay {
         delta_text: &str,
         after_wave: bool,
     ) {
-        const BADGE_W: usize = 26;
-        const BADGE_H: usize = 15;
-        const BADGE_X: usize = 2;
-        const X_START: usize = 28;
-        const X_END: usize = DSO_WAVEFORM_WIDTH - 2;
-
-        let badge_y_rel = |vy: usize| vy.saturating_sub(BADGE_H / 2).clamp(1, DSO_WAVEFORM_HEIGHT - 21 - BADGE_H);
-        let new_pos = [v1_rel, v2_rel];
-
-        let (was_valid, prev_pos) = MARKER_CACHE.with(|c| (c.valid && c.mode == 2, c.pos));
-
-        with_tft(|tft| {
-            if !after_wave && was_valid {
-                if prev_pos == new_pos {
-                    for (idx, (vy, col, lbl)) in [(v1_rel, CURSOR_1, "V1"), (v2_rel, CURSOR_2, "V2")].iter().enumerate() {
-                        Self::draw_cursor_badge_on(
-                            tft,
-                            BADGE_X,
-                            DSO_WAVEFORM_OFFSET + badge_y_rel(*vy),
-                            *col,
-                            idx == active_idx,
-                            lbl,
-                        );
-                    }
-                    return;
-                }
-
-                let mut moved = [false; 2];
-                let mut clear_y_ranges = [(0usize, 0usize); 2];
-                let clear_x_end = (BADGE_X + BADGE_W + 4).min(DSO_WAVEFORM_WIDTH);
-                for i in 0..2 {
-                    if prev_pos[i] != new_pos[i] {
-                        moved[i] = true;
-                        let old_y = prev_pos[i];
-                        let old_by = badge_y_rel(old_y);
-                        let clear_y_start = old_by.saturating_sub(4);
-                        let clear_y_end = (old_by + BADGE_H + 1).min(DSO_WAVEFORM_HEIGHT);
-                        clear_y_ranges[i] = (clear_y_start, clear_y_end);
-                        Self::restore_grid_hline_on(tft, old_y, X_START, X_END);
-                        Self::restore_grid_rect_on(
-                            tft,
-                            BADGE_X,
-                            clear_y_start,
-                            clear_x_end - BADGE_X,
-                            clear_y_end - clear_y_start,
-                        );
-                        Self::repair_waveform_columns_on(tft, X_START, X_END, old_y, old_y + 1);
-                        Self::repair_waveform_columns_on(tft, BADGE_X, clear_x_end, clear_y_start, clear_y_end);
-                    }
-                }
-                for (i, (ny, col)) in [(v1_rel, CURSOR_1), (v2_rel, CURSOR_2)].iter().enumerate() {
-                    let (oy0, oy1) = clear_y_ranges[1 - i];
-                    let overlapped = moved[1 - i] && (*ny >= oy0 && *ny < oy1);
-                    if moved[i] || overlapped || prev_pos[1 - i] == *ny {
-                        Self::draw_dashed_hline_on(tft, *ny, X_START, X_END, *col);
-                    }
-                }
-            } else {
-                Self::draw_dashed_hline_on(tft, v1_rel, X_START, X_END, CURSOR_1);
-                Self::draw_dashed_hline_on(tft, v2_rel, X_START, X_END, CURSOR_2);
-            }
-
-            for (idx, (vy, col, lbl)) in [(v1_rel, CURSOR_1, "V1"), (v2_rel, CURSOR_2, "V2")].iter().enumerate() {
-                Self::draw_cursor_badge_on(
-                    tft,
-                    BADGE_X,
-                    DSO_WAVEFORM_OFFSET + badge_y_rel(*vy),
-                    *col,
-                    idx == active_idx,
-                    lbl,
-                );
-            }
-            Self::draw_delta_banner_cached_on(tft, 2, delta_text);
-        });
-
-        MARKER_CACHE.with(|c| {
-            c.valid = true;
-            c.mode = 2;
-            c.pos = new_pos;
-        });
+        Self::draw_pair_cursors(true, [v1_rel, v2_rel], active_idx, delta_text, after_wave);
     }
 
     #[cfg(feature = "show_fps")]
