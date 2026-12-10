@@ -217,8 +217,95 @@ fn window_conf() -> Conf {
     }
 }
 
-#[macroquad::main(window_conf)]
-async fn main() {
+fn save_fb_ppm(dir: &str, name: &str, rgba: &mut [u8]) {
+    copy_fb_rgba(rgba);
+    let path = std::path::Path::new(dir).join(name);
+    let mut rgb = Vec::with_capacity(LCD_W * LCD_H * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let header = format!("P6\n{} {}\n255\n", LCD_W, LCD_H);
+    let mut out = header.into_bytes();
+    out.extend_from_slice(&rgb);
+    std::fs::write(&path, out).expect("failed to write screenshot");
+}
+
+fn capture_screens(out_dir: &str, time_base: TimeBase) {
+    std::fs::create_dir_all(out_dir).expect("failed to create output dir");
+    init_sim_tft();
+    DSOCapture::set_voltage_range(VoltageRange::V1);
+    DSOCapture::set_time_base(time_base);
+    DSOCapture::set_coupling_mode(DsoControl::get_coupling_state() == DsoCoupling::Ac);
+    DSOCapture::set_trigger_mode(TriggerMode::Run);
+    DSOCapture::set_trigger_voltage(1.0);
+
+    MainLoop::redraw_everything();
+    UiFunctions::init_ui_event();
+    DSOCapture::start_capture(240);
+
+    let mut rgba = vec![0u8; LCD_W * LCD_H * 4];
+    let step_wave = |phase: &mut f32| {
+        *phase += 0.12;
+        DSOCapture::generate_sim_wave(*phase);
+        ShowCapture::show_capture();
+        ShowCapture::show_trigger_state();
+    };
+    let mut phase = 0.0f32;
+
+    // 1. Main waveform screen
+    for _ in 0..5 {
+        step_wave(&mut phase);
+    }
+    save_fb_ppm(out_dir, "01_main.ppm", &mut rgba);
+
+    // 2. Stats tile (OK short press)
+    DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
+    UiFunctions::process_ui_event();
+    step_wave(&mut phase);
+    save_fb_ppm(out_dir, "02_stats.ppm", &mut rgba);
+
+    // 3. Trigger tile (Trigger short press)
+    DsoControl::push_button_event(DsoButton::Trigger, EVENT_SHORT_PRESS);
+    UiFunctions::process_ui_event();
+    step_wave(&mut phase);
+    save_fb_ppm(out_dir, "03_trigger.ppm", &mut rgba);
+
+    // 4. Time markers (OK long press)
+    DsoControl::push_button_event(DsoButton::Ok, EVENT_LONG_PRESS);
+    UiFunctions::process_ui_event();
+    step_wave(&mut phase);
+    save_fb_ppm(out_dir, "04_markers_time.ppm", &mut rgba);
+
+    // 5. Volt markers (OK short press while in markers)
+    DsoControl::push_button_event(DsoButton::Ok, EVENT_SHORT_PRESS);
+    UiFunctions::process_ui_event();
+    step_wave(&mut phase);
+    save_fb_ppm(out_dir, "05_markers_volt.ppm", &mut rgba);
+
+    // 6. Settings menu (Rotary long press)
+    DsoControl::push_button_event(DsoButton::Rotary, EVENT_LONG_PRESS);
+    UiFunctions::process_ui_event();
+    if SettingMenu::is_active() {
+        SettingMenu::draw_active();
+    }
+    save_fb_ppm(out_dir, "06_settings_menu.ppm", &mut rgba);
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--capture") {
+        let out_dir = args.next().unwrap_or_else(|| "sim_screens".to_owned());
+        let tb = match args.next().as_deref() {
+            Some("200us") => TimeBase::Us200,
+            _ => TimeBase::Ms1,
+        };
+        capture_screens(&out_dir, tb);
+        return;
+    }
+    macroquad::Window::from_config(window_conf(), sim_main());
+}
+
+async fn sim_main() {
     init_sim_tft();
     DSOCapture::set_voltage_range(VoltageRange::V1);
     DSOCapture::set_time_base(TimeBase::Ms1);
