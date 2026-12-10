@@ -34,6 +34,25 @@
 .global qfp_ftan
 .global qfp_fatan2
 
+@ EABI / libgcc soft-float aliases so C++/Rust f32 +, -, *, / use qfplib-m3
+.global __aeabi_fadd
+.global __addsf3
+.global __aeabi_fsub
+.global __subsf3
+.global __aeabi_fmul
+.global __mulsf3
+.global __aeabi_fdiv
+.global __divsf3
+
+.thumb_set __aeabi_fadd, qfp_fadd
+.thumb_set __addsf3, qfp_fadd
+.thumb_set __aeabi_fsub, qfp_fsub
+.thumb_set __subsf3, qfp_fsub
+.thumb_set __aeabi_fmul, qfp_fmul
+.thumb_set __mulsf3, qfp_fmul
+.thumb_set __aeabi_fdiv, qfp_fdiv
+.thumb_set __divsf3, qfp_fdiv
+
 
 @ This macro loads a 32-bit constant n into register rx.
 
