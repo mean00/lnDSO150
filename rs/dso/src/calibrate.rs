@@ -39,8 +39,8 @@ fn nvm_read_u16_slice(id: u16, buf: &mut [u16]) -> bool {
     if len > raw.len() || !Nvm::read(id, &mut raw[..len]) {
         return false;
     }
-    for (dst, chunk) in buf.iter_mut().zip(raw[..len].chunks_exact(2)) {
-        *dst = u16::from_le_bytes([chunk[0], chunk[1]]);
+    for (dst, chunk) in buf.iter_mut().zip(raw[..len].as_chunks::<2>().0.iter()) {
+        *dst = u16::from_le_bytes(*chunk);
     }
     true
 }
@@ -51,8 +51,8 @@ fn nvm_write_u16_slice(id: u16, buf: &[u16]) -> bool {
     if len > raw.len() {
         return false;
     }
-    for (dst, &val) in raw[..len].chunks_exact_mut(2).zip(buf.iter()) {
-        dst.copy_from_slice(&val.to_le_bytes());
+    for (dst, &val) in raw[..len].as_chunks_mut::<2>().0.iter_mut().zip(buf.iter()) {
+        *dst = val.to_le_bytes();
     }
     Nvm::write(id, &raw[..len])
 }

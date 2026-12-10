@@ -76,19 +76,19 @@ impl AutoSetup {
             }
             tries -= 1;
 
-            if x_max_abs > DSOCapture::get_max_voltage_value() {
-                if let Some(next_v) = voltage.next() {
-                    voltage = next_v;
-                    DSOCapture::set_voltage_range(voltage);
-                    continue;
-                }
+            if x_max_abs > DSOCapture::get_max_voltage_value()
+                && let Some(next_v) = voltage.next()
+            {
+                voltage = next_v;
+                DSOCapture::set_voltage_range(voltage);
+                continue;
             }
-            if x_max_abs < DSOCapture::get_min_voltage_value() {
-                if let Some(prev_v) = voltage.prev() {
-                    voltage = prev_v;
-                    DSOCapture::set_voltage_range(voltage);
-                    continue;
-                }
+            if x_max_abs < DSOCapture::get_min_voltage_value()
+                && let Some(prev_v) = voltage.prev()
+            {
+                voltage = prev_v;
+                DSOCapture::set_voltage_range(voltage);
+                continue;
             }
             return true;
         }
@@ -134,7 +134,7 @@ impl AutoSetup {
             TriggerMode::Run
         };
         DSOCapture::set_trigger_mode(mode);
-        return true;
+        true
     }
 }
 

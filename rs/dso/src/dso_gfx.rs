@@ -68,7 +68,6 @@ fn print_button_on(
     text: &str,
     fg: u16,
     bg: u16,
-    _r: u16,
 ) {
     let (px, py) = char_to_pix(x, y);
     tft.square(
@@ -177,6 +176,7 @@ impl DsoGfx {
     }
 
     pub fn print_button(x: i32, y: i32, w: i32, text: &str, fg: i32, bg: i32, r: i32) {
+        let _ = r;
         with_tft(|tft| {
             print_button_on(
                 tft,
@@ -186,7 +186,6 @@ impl DsoGfx {
                 text,
                 fg as u16,
                 bg as u16,
-                r as u16,
             );
         });
     }

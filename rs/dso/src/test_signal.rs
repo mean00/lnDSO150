@@ -49,7 +49,7 @@ impl TestSignal {
                 let _ = Gpio::set_mode(&mut pin, PinMode::Input);
             } else {
                 let _ = Gpio::set_mode(&mut pin, PinMode::OutputOpenDrain);
-                let _ = Gpio::write(&mut pin, false);
+                Gpio::write(&mut pin, false);
             }
         }
         #[cfg(feature = "fnirsi_button")]

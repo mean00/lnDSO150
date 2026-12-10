@@ -322,13 +322,13 @@ static ADC_CAPTURE_CBS: RustAdcCallbacks = RustAdcCallbacks {
 #[inline(always)]
 fn internal_adc_buf_mut(idx: usize) -> &'static mut [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
     let slot = idx & (NUM_PING_PONG_BUFFERS - 1);
-    unsafe { &mut (&mut *(&raw mut INTERNAL_ADC_BUF_STORAGE))[slot] }
+    unsafe { &mut INTERNAL_ADC_BUF_STORAGE[slot] }
 }
 
 #[inline(always)]
 fn internal_adc_buf(idx: usize) -> &'static [u16; DSO_CAPTURE_INTERNAL_BUFFER_SIZE] {
     let slot = idx & (NUM_PING_PONG_BUFFERS - 1);
-    unsafe { &(&*(&raw const INTERNAL_ADC_BUF_STORAGE))[slot] }
+    unsafe { &INTERNAL_ADC_BUF_STORAGE[slot] }
 }
 
 fn is_gd32_vendor() -> bool {
@@ -471,9 +471,7 @@ fn adc_arm_watchdog(
         DsoAdcState::ArmingBoth => {
             if last_sample < low {
                 (DsoAdcState::ArmedRising, 0, high)
-            } else if last_sample > high {
-                (DsoAdcState::ArmedFalling, low, max_u16)
-            } else if last_sample >= prev_sample {
+            } else if last_sample > high || last_sample >= prev_sample {
                 (DsoAdcState::ArmedFalling, low, max_u16)
             } else {
                 (DsoAdcState::ArmedRising, 0, high)
@@ -712,7 +710,7 @@ impl DSOCapture {
         let mut mmax = ADC_MIN_COUNTS;
 
         CAPTURE_BUF.with(|dst| {
-            for i in 0..nb {
+            for (i, dst_val) in dst.iter_mut().enumerate().take(nb) {
                 let idx = wrap_ring_idx(start + i);
                 let adc = adc_buf[idx] as i32;
                 if adc < mmin {
@@ -721,7 +719,7 @@ impl DSOCapture {
                 if adc > mmax {
                     mmax = adc;
                 }
-                dst[i] = ((adc - offset) as f32) * multiplier;
+                *dst_val = ((adc - offset) as f32) * multiplier;
             }
         });
 

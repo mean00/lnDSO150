@@ -51,7 +51,7 @@ const fn blend_channel_gamma2(bg: u32, fg: u32, level_0_to_8: u32) -> u8 {
     let inv = 8 - level_0_to_8;
     // Scale by 4 (`2^2`) before `isqrt` so `+ 1` rounds to nearest integer.
     let sq_x4 = ((inv * bg * bg + level_0_to_8 * fg * fg) * 4) / 8;
-    let v = (sq_x4.isqrt() + 1) / 2;
+    let v = sq_x4.isqrt().div_ceil(2);
     if v > 255 { 255 } else { v as u8 }
 }
 

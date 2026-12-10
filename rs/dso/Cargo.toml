@@ -21,7 +21,6 @@ atomic_enum = "0.3"
 rust_esprit = { workspace = true, features = ["fake_std","fake_std"] }
 rs_rtos = { path = "../../esprit/rust/rs_rtos", features = ["fake_std"] }
 ufmt = { workspace = true }
-heapless = { workspace = true }
 ili9341 = { path = "../../externals/simplerILI9341/rust/ili9341" }
 simpler_gfx = { git = "https://github.com/mean00/simpler_gfx.git" }
 rs_adc_bluepill = { path = "../../esprit/rust/rs_mcus/bluepill/rs_adc_bluepill" }

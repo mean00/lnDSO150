@@ -438,8 +438,8 @@ impl DsoControl {
         let old_dir1 = PortArbiter::current_direction(1);
         let old_val = PortArbiter::current_value();
 
-        for i in (DsoButton::Rotary as usize)..=(DsoButton::Ok as usize) {
-            rs_gpio_bluepill::set_mode(button_pin(BUTTON_MAPPING[i]), Mode::InputPullup, 0);
+        for &pin_num in &BUTTON_MAPPING[(DsoButton::Rotary as usize)..=(DsoButton::Ok as usize)] {
+            rs_gpio_bluepill::set_mode(button_pin(pin_num), Mode::InputPullup, 0);
         }
 
         PortArbiter::set_input_direction(
