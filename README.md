@@ -94,10 +94,10 @@ lnDSO_<...>.elf.ck_bin                                      # checksummed image
 > **Flashing via DFU (USB):** put the scope in DFU mode, then use `dfu_update.sh` as a template:
 >
 > ```bash
-> sudo dfu-util -d 1d50:6066 -s <base>:leave -D <image>.elf
+> sudo dfu-util -d 1d50:6060 -s <base>:leave -D <image>.elf
 > ```
 >
-> The USB IDs are **`1d50:6066`** (CDC ). The `<base>` offset depends on the bootloader: **`0x08002000`** for the 8 KB-bootloader STM32F1 "big" build, or **`0x08000000`** for builds without a bootloader (e.g. GD32F303).
+> The USB IDs are **`1d50:6060`** (CDC ). The `<base>` offset depends on the bootloader: **`0x08002000`** for the 8 KB-bootloader STM32F1 "big" build, or **`0x08000000`** for builds without a bootloader (e.g. GD32F303).
 
 Enter DFU by powering the unit with the button on the right pressed.
 
